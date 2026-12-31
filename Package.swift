@@ -8,6 +8,6 @@ let package = Package(
         .target(name: "HeadroomCore"),
         .executableTarget(name: "Headroom", dependencies: ["HeadroomCore"]),
         .executableTarget(name: "headroomctl", dependencies: ["HeadroomCore"]),
-        .testTarget(name: "HeadroomCoreTests", dependencies: ["HeadroomCore"]),
+        .testTarget(name: "HeadroomCoreTests", dependencies: ["HeadroomCore", "Headroom"]),
     ]
 )

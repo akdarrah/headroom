@@ -16,11 +16,13 @@ Approved by Adam on 2026-12-30.
 
 ## Safety rules
 1. A path must sit strictly below a root named in a rule, through no symlink.
-2. Build folders need proof (such as Cargo's `CACHEDIR.TAG`) and must be git-ignored with no tracked files.
-3. Anything open in a process, named in a process's arguments, linked from a bin folder or used by a launch agent is in use and is kept. If that check fails, nothing can be deleted.
-4. Anything changed in the last hour is kept. Build folders used today are not preselected. Temp files wait three days.
-5. Worktrees go through `git worktree remove` without force. Uncommitted changes, locks, or detached commits on no branch block removal.
-6. Every check runs again at the moment of deletion.
+2. Build folders need proof (such as Cargo's `CACHEDIR.TAG`). Inside a repository, build folders and logs must be git-ignored with nothing tracked. Project logs outside a repository are never offered. App logs come only from `~/Library/Logs`, without crash reports.
+3. In use means: open in a process, named in a process's arguments, linked from a bin folder, or used by a launch agent. A build folder is also in use while a program (not a shell or Claude session) runs from its project. `/tmp` and `/private/tmp` count as the same place. If the check fails, nothing can be deleted.
+4. Anything changed in the last hour is kept, logs for a day (the Trash has no wait). Build folders used today are not preselected. Temp files wait three days from the day they arrived, and sockets are kept.
+5. Worktrees go through `git worktree remove` without force. Uncommitted changes, locks, commits on no branch, files git was told not to check, and other checkouts inside all block removal. Ignored files that would be lost are named.
+6. Claude job scratch folders are offered only while the job is finished, and never folders in them that hold a git checkout.
+7. Data that looks like cache is not Safe: editor Local History, package stores that projects run from, and AI models go to Review. Browser profiles and login tokens inside cache folders, and Godot export credentials, are never touched. Cache folders the app does not know by name are not offered.
+8. Every check runs again at the moment of deletion. An item whose warning changed since the scan is skipped, and nothing beyond what the scan showed is deleted.
 
 ## Approaches
 - **SwiftUI (picked)**: native look, small, no dependencies.

@@ -1,0 +1,76 @@
+import HeadroomCore
+import SwiftUI
+
+@main
+struct HeadroomApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    @State private var store = Store()
+    @AppStorage("showInMenuBar") private var showInMenuBar = true
+
+    var body: some Scene {
+        Window("Headroom", id: "main") {
+            MainView().environment(store).frame(minWidth: 620, minHeight: 440)
+        }
+        .defaultSize(width: 760, height: 680)
+        .commands {
+            CommandGroup(after: .toolbar) {
+                Button("Scan Again") { store.scan() }.keyboardShortcut("r").disabled(store.phase != .ready)
+            }
+        }
+
+        Settings { SettingsView().environment(store) }
+
+        MenuBarExtra(isInserted: $showInMenuBar) {
+            MenuBarView().environment(store)
+        } label: {
+            Image(systemName: store.isLow ? "internaldrive.fill" : "internaldrive")
+            Text(store.disk.free.formatted(.byteCount(style: .file, allowedUnits: .gb)))
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !(UserDefaults.standard.object(forKey: "showInMenuBar") as? Bool ?? true)
+    }
+}
+
+extension Int64 {
+    var size: String { formatted(.byteCount(style: .file, spellsOutZero: false)) }
+}
+
+extension Tool {
+    var symbol: String {
+        switch self {
+        case .rust: "hammer.fill"
+        case .node: "shippingbox.fill"
+        case .xcode: "wrench.and.screwdriver.fill"
+        case .simulators: "iphone"
+        case .android: "candybarphone"
+        case .python: "chevron.left.forwardslash.chevron.right"
+        case .containers: "square.stack.3d.up.fill"
+        case .worktrees: "arrow.triangle.branch"
+        case .claude: "sparkles"
+        case .models: "brain.fill"
+        case .browsers: "globe"
+        case .apps: "square.grid.2x2.fill"
+        case .logs: "doc.text.fill"
+        case .temp: "clock.fill"
+        case .other: "terminal.fill"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .rust, .claude: .orange
+        case .node, .android: .green
+        case .xcode, .browsers: .blue
+        case .simulators, .containers: .cyan
+        case .python: .yellow
+        case .worktrees: .purple
+        case .models: .pink
+        case .apps: .indigo
+        case .logs, .temp, .other: .gray
+        }
+    }
+}
