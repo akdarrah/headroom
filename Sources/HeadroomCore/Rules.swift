@@ -7,7 +7,7 @@ enum Rules {
     static func fixed(home h: String) -> [Item] {
         var items: [Item] = []
 
-        func add(_ tool: Tool, _ title: String, _ detail: String, _ dir: String, _ tier: Tier = .safe, depth: Int = 1,
+        func add(_ tool: Tool, _ title: String, _ detail: String, _ dir: String, _ tier: Tier = .safe, id: String? = nil, depth: Int = 1,
                  only: (String) -> Bool = { _ in true },
                  configure: (inout Item) -> Void = { _ in }) {
             // Resolve only below home, so a cache folder symlinked elsewhere is refused by the root check.
@@ -20,7 +20,7 @@ enum Rules {
                 }
             }
             guard !entries.isEmpty else { return }
-            var item = Item(id: dir, tool, title, detail, tier, root: dir, candidates: entries)
+            var item = Item(id: id ?? dir, tool, title, detail, tier, root: dir, candidates: entries)
             configure(&item)
             items.append(item)
         }
@@ -34,7 +34,7 @@ enum Rules {
         }
         add(.node, "npm cache", redownload, h + "/.npm/_cacache", configure: whole)
         add(.node, "npx packages", redownload, h + "/.npm/_npx")
-        add(.node, "npm logs", "Old install logs.", h + "/.npm/_logs")
+        add(.node, "npm logs", "Old install logs.", h + "/.npm/_logs") { $0.idle = day }
         add(.node, "Bun cache", redownload, h + "/.bun/install/cache", configure: whole)
         for dir in ["/Library/pnpm/store", "/.pnpm-store", "/.local/share/pnpm/store"] {
             add(.node, "pnpm store", "Projects may need pnpm install before they run again.", h + dir, .review, configure: whole)
@@ -45,21 +45,21 @@ enum Rules {
 
         // Xcode
         let xcode = h + "/Library/Developer/Xcode"
-        add(.xcode, "Derived data", rebuild, xcode + "/DerivedData")
+        add(.xcode, "Derived data", "Rebuilt the next time you build. Saved test results go too.", xcode + "/DerivedData")
         add(.xcode, "SwiftUI previews", rebuild, xcode + "/UserData/Previews", configure: whole)
         for os in ["iOS", "watchOS", "tvOS", "visionOS"] {
-            add(.xcode, "\(os) device support", "Copied again when you connect a device.", "\(xcode)/\(os) DeviceSupport")
+            add(.xcode, "\(os) device support", "Copied again when you connect a device. Versions no device of yours runs can’t be replaced.", "\(xcode)/\(os) DeviceSupport", .review)
         }
         add(.simulators, "Simulator caches", rebuild, h + "/Library/Developer/CoreSimulator/Caches")
 
         // Android. A running Gradle daemon shares these, so it is all or nothing.
         add(.android, "Gradle caches", rebuild, h + "/.gradle/caches", configure: whole)
         add(.android, "Gradle versions", redownload, h + "/.gradle/wrapper/dists")
-        add(.android, "Gradle daemon logs", "Old logs.", h + "/.gradle/daemon")
+        add(.android, "Gradle daemon logs", "Old logs.", h + "/.gradle/daemon") { $0.idle = day }
 
-        // ~/Library/Caches and ~/.cache: known names are safe, unknown ones need a look.
+        // ~/Library/Caches and ~/.cache: only names it knows.
         let known: [String: (Tool, String)] = [
-            "Homebrew": (.other, "Homebrew downloads"), "pip": (.python, "pip cache"), "pypoetry": (.python, "Poetry cache"),
+            "Homebrew": (.other, "Homebrew downloads"), "pip": (.python, "pip cache"),
             "node-gyp": (.node, "node-gyp headers"), "Yarn": (.node, "Yarn cache"), "pnpm": (.node, "pnpm cache"),
             "typescript": (.node, "TypeScript cache"), "electron": (.node, "Electron downloads"),
             "electron-builder": (.node, "electron-builder cache"), "CocoaPods": (.xcode, "CocoaPods cache"),
@@ -69,7 +69,7 @@ enum Rules {
             "BraveSoftware": (.browsers, "Brave cache"), "Microsoft Edge": (.browsers, "Edge cache"),
             "node": (.node, "Node.js compile cache"), "prisma": (.node, "Prisma engines"),
         ]
-        let models = ["huggingface": "Hugging Face models", "whisper": "Whisper models", "torch": "PyTorch models", "lm-studio": "LM Studio models"]
+        let models = ["huggingface": "Hugging Face models", "whisper": "Whisper models", "torch": "PyTorch models", "hyperframes": "HyperFrames models and tools"]
         for base in [h + "/Library/Caches", h + "/.cache"] {
             for dir in children(base) where isRealFolder(dir) {
                 let name = (dir as NSString).lastPathComponent
@@ -78,7 +78,13 @@ enum Rules {
                     add(.other, "JetBrains caches", "Includes Local History, the editor’s own backups of your code.", dir, .review)
                 } else if name == "Google" {
                     add(.browsers, "Chrome cache", redownload, dir, only: { $0.hasPrefix("Chrome") })
-                    add(.android, "Android Studio caches", "Includes Local History, the editor’s own backups of your code.", dir, .review, only: { $0.hasPrefix("AndroidStudio") })
+                    add(.android, "Android Studio caches", "Includes Local History, the editor’s own backups of your code.", dir, .review, id: dir + "#studio", only: { $0.hasPrefix("AndroidStudio") })
+                } else if name == "pypoetry" {
+                    add(.python, "Poetry cache", redownload, dir, only: { $0 != "virtualenvs" })
+                    add(.python, "Poetry environments", "Projects need poetry install before they run again.", dir + "/virtualenvs", .review)
+                } else if name == "lm-studio" {
+                    // Chats and presets live beside the models.
+                    add(.models, "LM Studio models", "Download them again in LM Studio.", dir + "/models", .review)
                 } else if name == "ms-playwright" {
                     // Its MCP server keeps signed-in browser profiles here too, so take only the browsers.
                     add(.browsers, "Playwright browsers", "Get them back with npx playwright install.", dir,
@@ -87,16 +93,15 @@ enum Rules {
                     add(.models, model, "Downloaded again on next use. Models you trained or saved here would be lost.", dir, .review, only: { !$0.contains("token") })
                 } else if let (tool, title) = known[name] {
                     add(tool, title, redownload, dir)
-                } else {
-                    add(.apps, name, "A cache Headroom doesn’t recognize. Its app should rebuild it.", dir, .review, configure: whole)
                 }
             }
         }
+        add(.models, "LM Studio models", "Download them again in LM Studio.", h + "/.lmstudio/models", .review)
         add(.models, "Ollama models", "Run ollama pull to get them back. Models you made yourself would be lost.", h + "/.ollama/models", .review, configure: whole)
 
-        // Chromium-based desktop apps keep web caches beside their data. "Local State" or "Preferences" identifies one.
+        // Chromium-based desktop apps keep web caches beside their data. These files identify one.
         for app in children(h + "/Library/Application Support") where isRealFolder(app) {
-            guard exists(app + "/Local State") || exists(app + "/Preferences") else { continue }
+            guard exists(app + "/Local State") || (exists(app + "/Preferences") && exists(app + "/Local Storage")) else { continue }
             let folders = ["Cache", "Code Cache", "GPUCache", "CachedData", "CachedExtensionVSIXs", "DawnGraphiteCache", "DawnWebGPUCache"]
                 .map { app + "/" + $0 }.filter(isRealFolder)
             guard !folders.isEmpty else { continue }
@@ -105,7 +110,8 @@ enum Rules {
             items.append(item)
         }
 
-        add(.logs, "App logs", "Logs untouched for a day.", h + "/Library/Logs") { $0.idle = day }
+        add(.logs, "App logs", "Logs untouched for a day.", h + "/Library/Logs",
+            only: { !$0.hasPrefix("com.apple.") && !["DiagnosticReports", "CrashReporter"].contains($0) }) { $0.idle = day }
 
         // Claude Code: old versions, never the current one or the newest two.
         let versions = h + "/.local/share/claude/versions"
@@ -134,7 +140,7 @@ enum Rules {
     static func finishedJob(_ file: String) -> [String: Any]? {
         guard let data = FileManager.default.contents(atPath: file),
               let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let tasks = (state["inFlight"] as? [String: Any])?["tasks"] as? Int ?? 0
+        let tasks = (state["inFlight"] as? [String: Any])?["tasks"] as? Int
         return state["state"] as? String == "done" && tasks == 0 ? state : nil
     }
 
@@ -164,12 +170,12 @@ enum Rules {
             // The .ini names its folder, which can differ after a rename.
             let named = (try? String(contentsOfFile: ini, encoding: .utf8))?.split(separator: "\n").first { $0.hasPrefix("path=") }.map { String($0.dropFirst(5)) }
             let folder = named ?? String(ini.dropLast(4)) + ".avd"
-            guard isRealFolder(folder) else { continue }
             let config = (try? String(contentsOfFile: folder + "/config.ini", encoding: .utf8)) ?? ""
             if !config.contains("image.sysdir.1") { knowsImages = false }
             for line in config.split(separator: "\n") where line.hasPrefix("image.sysdir.1") {
                 if let value = line.split(separator: "=").last { usedImages.insert(value.trimmingCharacters(in: CharacterSet(charactersIn: " /"))) }
             }
+            guard isRealFolder(folder) else { continue }
             var item = Item(id: folder, .android, ((folder as NSString).lastPathComponent as NSString).deletingPathExtension,
                             "Android emulator. Apps and data on it are lost.", .review, root: avds, candidates: [folder, ini])
             item.allOrNothing = true

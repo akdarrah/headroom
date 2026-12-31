@@ -72,6 +72,11 @@ struct Busy: Sendable {
         return !reliable || folders.contains { $0 == folder || $0.hasPrefix(folder + "/") }
     }
 
+    /// A program was started from exactly this folder, such as the top of a monorepo.
+    func starts(in folder: String) -> Bool {
+        folders.contains(shortened(folder))
+    }
+
     func uses(_ full: String) -> Bool {
         guard reliable else { return true }
         let path = shortened(full)

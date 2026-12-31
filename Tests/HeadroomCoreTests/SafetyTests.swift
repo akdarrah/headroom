@@ -157,12 +157,15 @@ final class SafetyTests: XCTestCase {
     }
     func testKeepsEditorHistoryBrowserProfilesAndTokens() async throws {
         for path in ["Library/Caches/JetBrains/IDEA/LocalHistory/a", "Library/Caches/Google/AndroidStudio1/LocalHistory/a", "Library/Caches/Google/Chrome/a",
-                     "Library/Caches/ms-playwright/mcp-chrome/Cookies", "Library/Caches/ms-playwright/chromium-1/a", ".cache/huggingface/token", ".cache/huggingface/hub/a"] { try write(path) }
+                     "Library/Caches/ms-playwright/mcp-chrome/Cookies", "Library/Caches/ms-playwright/chromium-1/a", "Library/Caches/pypoetry/cache/a", "Library/Caches/pypoetry/virtualenvs/v/a",
+                     "Library/Caches/Unknown/Cookies", ".cache/lm-studio/conversations/a", ".cache/lm-studio/models/a", ".cache/huggingface/token", ".cache/huggingface/hub/a"] { try write(path) }
         age("Library"); age(".cache")
         let s = scanner(), items = await scan(s)
+        XCTAssertEqual(Set(items.map(\.id)).count, items.count, "rows sharing an ID are ticked together")
         XCTAssertFalse(items.contains { $0.preselected && $0.candidates.contains { $0.contains("JetBrains") || $0.contains("Studio") } })
         _ = await s.clean(items.filter { $0.preselected || $0.tool == .models }) { _ in }
-        for path in ["Library/Caches/JetBrains/IDEA/LocalHistory/a", "Library/Caches/Google/AndroidStudio1/LocalHistory/a", "Library/Caches/ms-playwright/mcp-chrome/Cookies", ".cache/huggingface/token"] { XCTAssertTrue(there(path), path) }
+        for path in ["Library/Caches/JetBrains/IDEA/LocalHistory/a", "Library/Caches/Google/AndroidStudio1/LocalHistory/a", "Library/Caches/ms-playwright/mcp-chrome/Cookies", ".cache/huggingface/token",
+                     "Library/Caches/pypoetry/virtualenvs/v/a", "Library/Caches/Unknown/Cookies", ".cache/lm-studio/conversations/a"] { XCTAssertTrue(there(path), path) }
         XCTAssertFalse(there("Library/Caches/Google/Chrome/a")); XCTAssertFalse(there(".cache/huggingface/hub/a"))
     }
     func testOnlyIgnoredLogsAreOffered() async throws {
@@ -204,7 +207,7 @@ final class SafetyTests: XCTestCase {
 
     func testCleanWorktreeIsRemovedAndBranchSurvives() async throws {
         try worktree(); try write("Developer/tree/new.txt"); try git("Developer/tree", "add", "."); try git("Developer/tree", "commit", "-qm", "work")
-        try write("Developer/tree/.env"); try write("Developer/tree/target/debug/a"); age("Developer/tree")
+        try write("Developer/tree/.env"); try write("Developer/tree/target/CACHEDIR.TAG"); age("Developer/tree")
         let s = scanner(), item = try treeItem(await scan(s))
         XCTAssertNil(item.blocked); XCTAssertFalse(item.preselected)
         XCTAssertTrue(item.warning?.contains("unpushed") == true); XCTAssertTrue(item.warning?.hasSuffix("also deletes .env") == true, "build output is not worth naming")
@@ -234,6 +237,28 @@ final class SafetyTests: XCTestCase {
         item = try treeItem(await scan(scanner()))
         XCTAssertEqual(item.blocked, "Has files git was told not to check")
     }
+    func testWorktreeNamesIgnoredFilesAndKeepsSigningPasswords() async throws {
+        try worktree(); try write("Developer/tree/.gitignore", "target\ntmp\n.godot\n"); try git("Developer/tree", "commit", "-qam", "ignore")
+        try write("Developer/tree/tmp/notes.md"); try write("Developer/tree/target/notes"); age("Developer/tree")
+        var item = try treeItem(await scan(scanner()))
+        XCTAssertTrue(item.warning?.hasSuffix("also deletes target/, tmp/") == true, item.warning ?? "")
+        try write("Developer/tree/.godot/export_credentials.cfg"); age("Developer/tree")
+        item = try treeItem(await scan(scanner()))
+        XCTAssertEqual(item.blocked, "Holds Godot signing passwords")
+    }
+    func testDeletesOnlyWhatTheScanShowed() async throws {
+        try write(".npm/_npx/busy/a"); try write(".npm/_npx/idle/a"); age(".npm")
+        let items = await scan(scanner(busy: [home + "/.npm/_npx/busy/a"]))
+        _ = await scanner().clean(items) { _ in }
+        XCTAssertTrue(there(".npm/_npx/busy/a")); XCTAssertFalse(there(".npm/_npx/idle"))
+    }
+    func testFutureDatesCountAsRecent() async throws {
+        try write(".npm/_npx/1/a"); age(".npm")
+        var t = [timeval(tv_sec: time(nil) + 86400, tv_usec: 0), timeval(tv_sec: time(nil) + 86400, tv_usec: 0)]
+        utimes(home + "/.npm/_npx/1/a", &t)
+        let items = await scan(scanner())
+        XCTAssertEqual(items.first?.blocked, "Changed in the last hour")
+    }
     func testWorktreeHoldingAnotherCheckoutIsBlocked() async throws {
         try worktree(); try write("Developer/tree/target/inner/file"); try git("Developer/tree/target/inner", "init", "-q"); age("Developer/tree")
         let item = try treeItem(await scan(scanner()))
@@ -260,7 +285,7 @@ final class SafetyTests: XCTestCase {
         try write(".claude/jobs/a/state.json", #"{"state":"working"}"#)
         let resumed = await s.clean(items) { _ in }
         XCTAssertEqual(resumed[0].problem, "The job is running again")
-        try write(".claude/jobs/a/state.json", #"{"state":"done"}"#)
+        try write(".claude/jobs/a/state.json", #"{"state":"done","inFlight":{"tasks":0}}"#)
         _ = await s.clean(items) { _ in }
         XCTAssertTrue(there(".claude/jobs/a/tmp/repo/work"))
         XCTAssertFalse(there(".claude/jobs/a/tmp/x")); XCTAssertTrue(there(".claude/jobs/a/tmp"))
@@ -283,6 +308,20 @@ final class SafetyTests: XCTestCase {
         _ = await s.clean(items) { _ in }
         XCTAssertFalse(there(".android/avd/q.avd")); XCTAssertFalse(there(".android/avd/q.ini"))
         XCTAssertTrue(there("Library/Android/sdk/system-images/android-36/g/arm/i"))
+    }
+    /// Creates its own simulator and deletes only that. Run with HEADROOM_TEST_SIMULATOR=1.
+    func testDeletesOnlyTheChosenSimulator() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["HEADROOM_TEST_SIMULATOR"] == "1")
+        let made = HeadroomCore.run("xcrun", ["simctl", "create", "Headroom Test", "com.apple.CoreSimulator.SimDeviceType.iPhone-17"])
+        let udid = made.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(made.status, 0, made.error)
+        let before = try XCTUnwrap(Machines.simulators()).map(\.udid)
+        let s = scanner(), item = s.measure(try XCTUnwrap(Machines.items(home: home).first { $0.action == .simulator(udid: udid) }), busy: Busy(paths: []))
+        XCTAssertNil(item.blocked); XCTAssertFalse(item.preselected)
+        XCTAssertEqual(s.measure(item, busy: Busy(paths: [])).size, item.size, "measuring twice must not double the size")
+        let done = await s.clean([item]) { _ in }
+        XCTAssertNil(done[0].problem)
+        XCTAssertEqual(Set(try XCTUnwrap(Machines.simulators()).map(\.udid)), Set(before).subtracting([udid]))
     }
     func testReadOnlyModuleCacheIsRemoved() async throws {
         try write("go/pkg/mod/m/f"); age("go"); chmod(home + "/go/pkg/mod/m", 0o555)

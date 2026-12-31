@@ -105,12 +105,13 @@ public struct Sweeper: Sendable {
             let recent = now.timeIntervalSince(m.newest) < item.idle
             if m.newest > item.lastUsed ?? .distantPast { item.lastUsed = m.newest }
             if m.crossesMount { kept = "Holds a mounted disk" }
+            else if m.hasCredentials { kept = "Holds Godot signing passwords" }
             else if m.unreadable { kept = "Headroom can’t read all of it" }
             else if item.skipCheckouts && (m.hasCheckout || m.nestedCheckout) { kept = "Holds a git checkout"; keptCheckout = true }
             else if item.tool == .worktrees && m.nestedCheckout { kept = "Holds another git checkout" }
             else if item.isTemporary && m.hasSocket { kept = "In use" }
             else if busy.uses(path) { kept = busy.reliable ? "In use" : "Couldn’t check whether it’s in use" }
-            else if item.isBuildFolder, busy.runs(in: (path as NSString).deletingLastPathComponent) { kept = "A program is running in this project" }
+            else if item.isBuildFolder, runsInProject(path, below: item.root, busy: busy) { kept = "A program is running in this project" }
             else if recent {
                 kept = item.idle > 86400 ? "Changed in the last three days" : item.idle > 3600 ? "Changed today" : "Changed in the last hour"
             } else {
@@ -132,6 +133,17 @@ public struct Sweeper: Sendable {
     private func git(_ arguments: [String]) -> Output {
         // Never let a repository's own config start a program.
         run("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "status.showUntrackedFiles=normal"] + arguments, timeout: 600)
+    }
+
+    /// A program is running in the build folder's own project, or was started from a folder above it.
+    private func runsInProject(_ path: String, below root: String, busy: Busy) -> Bool {
+        var dir = (path as NSString).deletingLastPathComponent
+        if busy.runs(in: dir) { return true }
+        while dir.hasPrefix(root + "/") {
+            if busy.starts(in: dir) { return true }
+            dir = (dir as NSString).deletingLastPathComponent
+        }
+        return false
     }
 
     private func buildProblem(_ path: String) -> String? {
@@ -174,8 +186,11 @@ public struct Sweeper: Sendable {
 
         // Ignored files such as .env vanish with the worktree, so name the ones that aren't build output.
         let ignored = lines.filter { $0.hasPrefix("!! ") }.map { String($0.dropFirst(3)) }.filter { entry in
-            let name = (entry.hasSuffix("/") ? String(entry.dropLast()) : entry).split(separator: "/").last.map(String.init) ?? entry
-            return Rules.builds[name] == nil && !name.hasSuffix(".log") && !["log", "tmp", ".DS_Store", "dist", "__pycache__"].contains(name)
+            let full = path + "/" + (entry.hasSuffix("/") ? String(entry.dropLast()) : entry)
+            let name = (full as NSString).lastPathComponent
+            if [".DS_Store", "__pycache__"].contains(name) { return false }
+            guard let build = Rules.builds[name], build.tier == .safe || name == "node_modules" else { return true }
+            return !build.proof(full, (full as NSString).deletingLastPathComponent)
         }
         var notes: [String] = []
         if count > 0 { notes.append("\(count) unpushed \(count == 1 ? "commit" : "commits") (kept on its branch)") }
@@ -203,7 +218,13 @@ public struct Sweeper: Sendable {
             progress(item)
             // A long clean must notice programs that start partway through.
             if Date().timeIntervalSince(checked) > 5 { busy = snapshot?() ?? Busy.snapshot(home: home); checked = Date() }
-            let fresh = measure(item, busy: busy)
+            var fresh = measure(item, busy: busy)
+            if fresh.action == .remove, fresh.blocked == nil {
+                // Delete only what was on screen, not what has become deletable since.
+                let shown = Set(item.units.map(\.path))
+                fresh.units.removeAll { !shown.contains($0.path) }
+                fresh.size = fresh.units.reduce(0) { $0 + $1.size }
+            }
             if let reason = fresh.blocked { outcomes.append(Outcome(item: item, removed: 0, problem: reason)); continue }
             // Already gone, usually along with the worktree it was in.
             if fresh.units.isEmpty, fresh.action == .remove { outcomes.append(Outcome(item: item, removed: 0)); continue }

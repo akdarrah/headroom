@@ -46,28 +46,35 @@ struct Measurement {
     /// A .git at the top of the tree, and any further down.
     var hasCheckout = false, nestedCheckout = false
     var hasSocket = false
+    /// Godot keeps Android signing passwords in this file.
+    var hasCredentials = false
     var unreadable = false
 }
 
 /// With `arrival`, the time the top entry was created, moved or renamed counts as a change too.
 func measureTree(_ path: String, now: Date, arrival: Bool = false) -> Measurement {
-    var m = Measurement(), linked = Set<UInt64>(), device: dev_t?
+    var m = Measurement(), linked: [UInt64: Int] = [:], device: dev_t?
     walk(path) { e in
         guard let st = e.pointee.fts_statp?.pointee,
               ![FTS_NS, FTS_DNR, FTS_ERR].contains(Int32(e.pointee.fts_info)) else { m.unreadable = true; return true }
         if device == nil { device = st.st_dev }
         if st.st_dev != device { m.crossesMount = true; return false }
-        if st.st_nlink == 1 || e.pointee.fts_info == UInt16(FTS_D) || linked.insert(st.st_ino).inserted {
+        if st.st_nlink == 1 || e.pointee.fts_info == UInt16(FTS_D) {
             m.size += Int64(st.st_blocks) * 512
+        } else {
+            // A hard-linked file only frees space once every link to it is gone.
+            linked[st.st_ino, default: 0] += 1
+            if linked[st.st_ino] == Int(st.st_nlink) { m.size += Int64(st.st_blocks) * 512 }
         }
         var seconds = st.st_mtimespec.tv_sec
         if arrival, e.pointee.fts_level == 0 { seconds = max(seconds, st.st_ctimespec.tv_sec, st.st_birthtimespec.tv_sec) }
         let changed = Date(timeIntervalSince1970: TimeInterval(seconds))
         if st.st_mode & S_IFMT == S_IFSOCK { m.hasSocket = true }
-        if changed > m.newest, changed <= now.addingTimeInterval(60) { m.newest = changed }
+        m.newest = max(m.newest, min(changed, now)) // a date in the future counts as now, never as old
         if e.pointee.fts_namelen == 4, entryName(e) == ".git" {
             if e.pointee.fts_level <= 1 { m.hasCheckout = true } else { m.nestedCheckout = true }
         }
+        if e.pointee.fts_namelen == 22, entryName(e) == "export_credentials.cfg" { m.hasCredentials = true }
         return true
     }
     return m
