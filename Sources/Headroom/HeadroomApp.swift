@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension Int64 {
-    var size: String { formatted(.byteCount(style: .file)) }
+    var size: String { formatted(.byteCount(style: .file, spellsOutZero: false)) }
 }
 
 extension Tool {

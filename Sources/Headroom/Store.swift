@@ -11,9 +11,20 @@ final class Store {
     private(set) var phase = Phase.ready
     private(set) var outcomes: [Sweeper.Outcome] = []
     private(set) var hasScanned = false
-    var selected: Set<String> = []
+    private(set) var selected: Set<String> = []
+    /// Items the user turned off stay off, across scans and launches.
+    private var unchecked = Set(UserDefaults.standard.stringArray(forKey: "unchecked") ?? [])
+    private var scanAgain = false
+
+    func select(_ item: Item, _ on: Bool) {
+        if on { selected.insert(item.id) } else { selected.remove(item.id) }
+        guard item.preselected else { return }
+        if on { unchecked.remove(item.id) } else { unchecked.insert(item.id) }
+        UserDefaults.standard.set(Array(unchecked), forKey: "unchecked")
+    }
 
     init() {
+        UserDefaults.standard.register(defaults: ["warnBelow": Self.defaultWarning])
         checkSpace()
         // ponytail: polling is enough for a number that only matters when it gets low
         Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
@@ -41,12 +52,13 @@ final class Store {
     }
 
     func scan() {
-        guard phase == .ready else { return }
+        guard phase == .ready else { scanAgain = true; return }
         outcomes = []
         Task { await rescan() }
     }
 
     private func rescan() async {
+        scanAgain = false
         phase = .scanning
         items = []; selected = []
         let (stream, feed) = AsyncStream.makeStream(of: Item.self)
@@ -54,10 +66,11 @@ final class Store {
         Task.detached { await sweeper.scan { feed.yield($0) }; feed.finish() }
         for await item in stream {
             items.append(item)
-            if item.preselected { selected.insert(item.id) }
+            if item.preselected, !unchecked.contains(item.id) { selected.insert(item.id) }
         }
         hasScanned = true
         checkSpace()
+        if scanAgain { return await rescan() }
         phase = .ready
     }
 
@@ -65,6 +78,7 @@ final class Store {
         let chosen = chosen
         guard phase == .ready, !chosen.isEmpty else { return }
         phase = .cleaning("")
+        outcomes = []
         Task {
             let sweeper = Self.sweeper()
             outcomes = await Task.detached {
@@ -87,7 +101,7 @@ final class Store {
     // MARK: Low space
 
     static let defaultWarning = 20
-    private var warning: Int64 { Int64(UserDefaults.standard.object(forKey: "warnBelow") as? Int ?? Self.defaultWarning) * 1_000_000_000 }
+    private var warning: Int64 { Int64(UserDefaults.standard.integer(forKey: "warnBelow")) * 1_000_000_000 }
     var isLow: Bool { disk.free < warning }
 
     func checkSpace() {

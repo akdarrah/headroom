@@ -9,6 +9,11 @@ func canonical(_ path: String) -> String? {
     return fcntl(fd, F_GETPATH, &buffer) == 0 ? String(cString: buffer) : nil
 }
 
+/// /tmp, /var and /etc are links into /private. Programs report either form, so compare the short one.
+func shortened(_ text: String) -> String {
+    ["tmp", "var", "etc"].reduce(text) { $0.replacingOccurrences(of: "/private/\($1)/", with: "/\($1)/") }
+}
+
 func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
 
 func children(_ dir: String) -> [String] {
@@ -38,11 +43,14 @@ struct Measurement {
     var size: Int64 = 0
     var newest = Date.distantPast
     var crossesMount = false
-    var hasCheckout = false
+    /// A .git at the top of the tree, and any further down.
+    var hasCheckout = false, nestedCheckout = false
+    var hasSocket = false
     var unreadable = false
 }
 
-func measureTree(_ path: String, now: Date) -> Measurement {
+/// With `arrival`, the time the top entry was created, moved or renamed counts as a change too.
+func measureTree(_ path: String, now: Date, arrival: Bool = false) -> Measurement {
     var m = Measurement(), linked = Set<UInt64>(), device: dev_t?
     walk(path) { e in
         guard let st = e.pointee.fts_statp?.pointee,
@@ -52,9 +60,14 @@ func measureTree(_ path: String, now: Date) -> Measurement {
         if st.st_nlink == 1 || e.pointee.fts_info == UInt16(FTS_D) || linked.insert(st.st_ino).inserted {
             m.size += Int64(st.st_blocks) * 512
         }
-        let changed = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
+        var seconds = st.st_mtimespec.tv_sec
+        if arrival, e.pointee.fts_level == 0 { seconds = max(seconds, st.st_ctimespec.tv_sec, st.st_birthtimespec.tv_sec) }
+        let changed = Date(timeIntervalSince1970: TimeInterval(seconds))
+        if st.st_mode & S_IFMT == S_IFSOCK { m.hasSocket = true }
         if changed > m.newest, changed <= now.addingTimeInterval(60) { m.newest = changed }
-        if e.pointee.fts_namelen == 4, entryName(e) == ".git" { m.hasCheckout = true }
+        if e.pointee.fts_namelen == 4, entryName(e) == ".git" {
+            if e.pointee.fts_level <= 1 { m.hasCheckout = true } else { m.nestedCheckout = true }
+        }
         return true
     }
     return m

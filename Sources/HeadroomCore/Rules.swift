@@ -8,10 +8,11 @@ enum Rules {
         var items: [Item] = []
 
         func add(_ tool: Tool, _ title: String, _ detail: String, _ dir: String, _ tier: Tier = .safe, depth: Int = 1,
+                 only: (String) -> Bool = { _ in true },
                  configure: (inout Item) -> Void = { _ in }) {
             // Resolve only below home, so a cache folder symlinked elsewhere is refused by the root check.
             guard let real = canonical(dir), real == dir else { return }
-            var entries = children(dir)
+            var entries = children(dir).filter { only(($0 as NSString).lastPathComponent) }
             for _ in 1..<max(depth, 1) {
                 entries = entries.flatMap { entry -> [String] in
                     let inside = isRealFolder(entry) ? children(entry) : []
@@ -36,9 +37,9 @@ enum Rules {
         add(.node, "npm logs", "Old install logs.", h + "/.npm/_logs")
         add(.node, "Bun cache", redownload, h + "/.bun/install/cache", configure: whole)
         for dir in ["/Library/pnpm/store", "/.pnpm-store", "/.local/share/pnpm/store"] {
-            add(.node, "pnpm store", redownload, h + dir, configure: whole)
+            add(.node, "pnpm store", "Projects may need pnpm install before they run again.", h + dir, .review, configure: whole)
         }
-        add(.node, "Yarn cache", redownload, h + "/.yarn/berry/cache", configure: whole)
+        add(.node, "Yarn cache", "Plug’n’Play projects need yarn install before they run again.", h + "/.yarn/berry/cache", .review, configure: whole)
         add(.python, "uv cache", redownload + " Entries used by running tools are kept.", h + "/.cache/uv", depth: 2)
         add(.other, "Go modules", redownload, h + "/go/pkg/mod", configure: whole)
 
@@ -63,20 +64,29 @@ enum Rules {
             "typescript": (.node, "TypeScript cache"), "electron": (.node, "Electron downloads"),
             "electron-builder": (.node, "electron-builder cache"), "CocoaPods": (.xcode, "CocoaPods cache"),
             "org.swift.swiftpm": (.xcode, "Swift packages cache"), "go-build": (.other, "Go build cache"), "zig": (.other, "Zig cache"),
-            "ms-playwright": (.browsers, "Playwright browsers"), "puppeteer": (.browsers, "Puppeteer browsers"),
-            "Cypress": (.browsers, "Cypress"), "Google": (.browsers, "Chrome cache"), "Mozilla": (.browsers, "Firefox cache"),
+            "puppeteer": (.browsers, "Puppeteer browsers"),
+            "Cypress": (.browsers, "Cypress"), "Mozilla": (.browsers, "Firefox cache"),
             "BraveSoftware": (.browsers, "Brave cache"), "Microsoft Edge": (.browsers, "Edge cache"),
-            "node": (.node, "Node.js compile cache"), "prisma": (.node, "Prisma engines"), "JetBrains": (.other, "JetBrains caches"),
+            "node": (.node, "Node.js compile cache"), "prisma": (.node, "Prisma engines"),
         ]
         let models = ["huggingface": "Hugging Face models", "whisper": "Whisper models", "torch": "PyTorch models", "lm-studio": "LM Studio models"]
         for base in [h + "/Library/Caches", h + "/.cache"] {
             for dir in children(base) where isRealFolder(dir) {
                 let name = (dir as NSString).lastPathComponent
                 if name.hasPrefix("com.apple.") || (dir == h + "/.cache/uv") { continue }
-                if let model = models[name] {
-                    add(.models, model, "Downloaded again on next use. Models you trained or saved here would be lost.", dir, .review)
+                if name == "JetBrains" {
+                    add(.other, "JetBrains caches", "Includes Local History, the editor’s own backups of your code.", dir, .review)
+                } else if name == "Google" {
+                    add(.browsers, "Chrome cache", redownload, dir, only: { $0.hasPrefix("Chrome") })
+                    add(.android, "Android Studio caches", "Includes Local History, the editor’s own backups of your code.", dir, .review, only: { $0.hasPrefix("AndroidStudio") })
+                } else if name == "ms-playwright" {
+                    // Its MCP server keeps signed-in browser profiles here too, so take only the browsers.
+                    add(.browsers, "Playwright browsers", "Get them back with npx playwright install.", dir,
+                        only: { file in ["chromium", "firefox", "webkit", "ffmpeg"].contains { file.hasPrefix($0) } })
+                } else if let model = models[name] {
+                    add(.models, model, "Downloaded again on next use. Models you trained or saved here would be lost.", dir, .review, only: { !$0.contains("token") })
                 } else if let (tool, title) = known[name] {
-                    add(tool, title, name == "ms-playwright" ? "Get them back with npx playwright install." : redownload, dir)
+                    add(tool, title, redownload, dir)
                 } else {
                     add(.apps, name, "A cache Headroom doesn’t recognize. Its app should rebuild it.", dir, .review, configure: whole)
                 }
@@ -107,10 +117,12 @@ enum Rules {
             items.append(Item(id: versions, .claude, "Old Claude Code versions", "Keeps the newest two and any in use.", .safe, root: versions, candidates: Array(old)))
         }
         for job in children(h + "/.claude/jobs") {
-            guard let data = FileManager.default.contents(atPath: job + "/state.json"),
-                  let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any], isFinished(state) else { continue }
+            guard let state = finishedJob(job + "/state.json") else { continue }
             let title = (state["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Job \((job as NSString).lastPathComponent)"
-            add(.claude, title, "Scratch files from a finished job. The conversation is kept.", job + "/tmp", .review, configure: whole)
+            add(.claude, title, "Scratch files from a finished job. The conversation is kept.", job + "/tmp", .review) {
+                $0.jobState = job + "/state.json"
+                $0.skipCheckouts = true
+            }
         }
 
         items += emulators(home: h)
@@ -118,10 +130,12 @@ enum Rules {
         return items
     }
 
-    /// True for a finished Claude job with nothing still running.
-    static func isFinished(_ state: [String: Any]) -> Bool {
+    /// The state of a finished Claude job with nothing still running, or nil.
+    static func finishedJob(_ file: String) -> [String: Any]? {
+        guard let data = FileManager.default.contents(atPath: file),
+              let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         let tasks = (state["inFlight"] as? [String: Any])?["tasks"] as? Int ?? 0
-        return state["state"] as? String == "done" && tasks == 0
+        return state["state"] as? String == "done" && tasks == 0 ? state : nil
     }
 
     static func temporary() -> [Item] {
@@ -137,6 +151,7 @@ enum Rules {
             var item = Item(id: root, .temp, title, "Untouched for three days.", .safe, root: root, candidates: mine)
             item.idle = 3 * day
             item.skipCheckouts = true
+            item.isTemporary = true
             return item
         }
     }
@@ -144,11 +159,14 @@ enum Rules {
     private static func emulators(home h: String) -> [Item] {
         let avds = h + "/.android/avd"
         guard canonical(avds) == avds else { return [] }
-        var items: [Item] = [], usedImages = Set<String>()
+        var items: [Item] = [], usedImages = Set<String>(), knowsImages = true
         for ini in children(avds) where ini.hasSuffix(".ini") {
-            let folder = String(ini.dropLast(4)) + ".avd"
+            // The .ini names its folder, which can differ after a rename.
+            let named = (try? String(contentsOfFile: ini, encoding: .utf8))?.split(separator: "\n").first { $0.hasPrefix("path=") }.map { String($0.dropFirst(5)) }
+            let folder = named ?? String(ini.dropLast(4)) + ".avd"
             guard isRealFolder(folder) else { continue }
             let config = (try? String(contentsOfFile: folder + "/config.ini", encoding: .utf8)) ?? ""
+            if !config.contains("image.sysdir.1") { knowsImages = false }
             for line in config.split(separator: "\n") where line.hasPrefix("image.sysdir.1") {
                 if let value = line.split(separator: "=").last { usedImages.insert(value.trimmingCharacters(in: CharacterSet(charactersIn: " /"))) }
             }
@@ -157,6 +175,7 @@ enum Rules {
             item.allOrNothing = true
             items.append(item)
         }
+        guard knowsImages else { return items }
         let sdk = h + "/Library/Android/sdk"
         for version in children(sdk + "/system-images") where isRealFolder(version) {
             for flavor in children(version) where isRealFolder(flavor) {
@@ -235,6 +254,7 @@ enum Rules {
         if !logs.isEmpty {
             var item = Item(id: project + "#logs", .logs, "\((project as NSString).lastPathComponent) logs", "Log files over 1 MB, untouched for a day.", .safe, root: folder, candidates: logs)
             item.idle = day
+            item.isProjectLog = true
             items.append(item)
         }
         return items

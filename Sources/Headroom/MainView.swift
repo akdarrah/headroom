@@ -28,7 +28,7 @@ struct MainView: View {
 
     private var warning: String {
         let lost = store.chosen.filter { $0.tier == .review }.map(\.title)
-        guard !lost.isEmpty else { return "Everything selected can be recreated or downloaded again. You can’t undo this." }
+        guard !lost.isEmpty else { return "Only caches, build output, old logs and old temporary files are selected. You can’t undo this." }
         let names = lost.prefix(5).joined(separator: ", ") + (lost.count > 5 ? ", and \(lost.count - 5) more" : "")
         return "This includes items you chose from Review First: \(names). You can’t undo this."
     }
@@ -72,7 +72,7 @@ struct MainView: View {
             }
         } else {
             List {
-                TierSection(tier: .safe, title: "Safe to Delete", note: "Recreated or downloaded again when needed.")
+                TierSection(tier: .safe, title: "Safe to Delete", note: "Caches, build output, old logs and old temporary files.")
                 TierSection(tier: .review, title: "Review First", note: "Not selected for you. Check what you’d lose.")
             }
             .listStyle(.inset)
@@ -116,7 +116,7 @@ private struct GroupRow: View {
             ForEach(group.items) { ItemRow(item: $0) }
         } label: {
             HStack(spacing: 9) {
-                Toggle(sources: free.map(store.selection), isOn: \.self) { Text("Select all \(group.tool.rawValue)") }
+                Toggle(sources: free.isEmpty ? [.constant(false)] : free.map(store.selection), isOn: \.self) { Text("Select all \(group.tool.rawValue)") }
                     .labelsHidden().toggleStyle(.checkbox).disabled(free.isEmpty)
                 Image(systemName: group.tool.symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
                     .frame(width: 24, height: 24)
@@ -188,8 +188,8 @@ private struct OutcomeBanner: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            Text("Deleted \(store.removed.size)")
+            Image(systemName: store.removed > 0 ? "checkmark.circle.fill" : "info.circle.fill").foregroundStyle(store.removed > 0 ? .green : .secondary)
+            Text(store.removed > 0 ? "Deleted \(store.removed.size)" : "Nothing was deleted")
             if !store.skipped.isEmpty {
                 Button("\(store.skipped.count) skipped") { showSkipped = true }.buttonStyle(.link)
                     .popover(isPresented: $showSkipped, arrowEdge: .bottom) {
@@ -211,7 +211,7 @@ private struct OutcomeBanner: View {
             Button("Dismiss", systemImage: "xmark") { store.dismissOutcome() }.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
         .font(.callout).padding(.horizontal, 20).padding(.vertical, 8)
-        .background(.green.opacity(0.08))
+        .background((store.removed > 0 ? Color.green : .secondary).opacity(0.08))
     }
 }
 
@@ -259,7 +259,7 @@ struct StorageBar: View {
 extension Store {
     func selection(_ item: Item) -> Binding<Bool> {
         Binding { self.selected.contains(item.id) && item.blocked == nil } set: { on in
-            if on { self.selected.insert(item.id) } else { self.selected.remove(item.id) }
+            self.select(item, on)
         }
     }
 }

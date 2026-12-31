@@ -128,6 +128,52 @@ final class SafetyTests: XCTestCase {
         XCTAssertTrue(busy.reliable); XCTAssertTrue(busy.uses(file)); XCTAssertFalse(busy.uses(home + "/other"))
     }
 
+    func testShortAndLongTempPathsMatch() {
+        let b = Busy(paths: ["/tmp/a/sock", "/private/var/folders/x/y"], commands: "app --data-dir=/tmp/b")
+        for path in ["/private/tmp/a", "/var/folders/x", "/private/var/folders/x/y", "/private/tmp/b", "/tmp/b"] { XCTAssertTrue(b.uses(path), path) }
+        XCTAssertFalse(b.uses("/private/tmp/c"))
+    }
+    func testTemporaryFilesCountFromArrivalAndKeepSockets() throws {
+        try write("Documents/set/only-copy"); age("Documents"); try write("tmp/x")
+        try FileManager.default.moveItem(atPath: home + "/Documents/set", toPath: home + "/tmp/set")
+        var item = Item(.temp, "t", "", .safe, root: home + "/tmp", candidates: [home + "/tmp/set"])
+        item.isTemporary = true; item.idle = 3 * 86400
+        XCTAssertEqual(scanner().measure(item, busy: Busy(paths: [])).blocked, "Changed in the last three days")
+        var later = scanner(); later.now = { Date().addingTimeInterval(4 * 86400) }
+        XCTAssertNil(later.measure(item, busy: Busy(paths: [])).blocked)
+        var address = sockaddr_un(); address.sun_family = sa_family_t(AF_UNIX)
+        FileManager.default.changeCurrentDirectoryPath(home + "/tmp/set") // socket paths are short, so bind a relative one
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array("s".utf8)) }
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0); defer { close(fd); FileManager.default.changeCurrentDirectoryPath("/") }
+        XCTAssertEqual(withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }, 0)
+        XCTAssertEqual(later.measure(item, busy: Busy(paths: [])).blocked, "In use")
+    }
+    func testProgramRunningInAProjectKeepsItsBuildFolders() async throws {
+        try rustProject(); age("Developer/app/target")
+        var s = scanner(); let folder = home + "/Developer/app"
+        s.snapshot = { Busy(paths: [], folders: [folder]) }
+        let items = await scan(s)
+        XCTAssertEqual(items.first?.blocked, "A program is running in this project")
+    }
+    func testKeepsEditorHistoryBrowserProfilesAndTokens() async throws {
+        for path in ["Library/Caches/JetBrains/IDEA/LocalHistory/a", "Library/Caches/Google/AndroidStudio1/LocalHistory/a", "Library/Caches/Google/Chrome/a",
+                     "Library/Caches/ms-playwright/mcp-chrome/Cookies", "Library/Caches/ms-playwright/chromium-1/a", ".cache/huggingface/token", ".cache/huggingface/hub/a"] { try write(path) }
+        age("Library"); age(".cache")
+        let s = scanner(), items = await scan(s)
+        XCTAssertFalse(items.contains { $0.preselected && $0.candidates.contains { $0.contains("JetBrains") || $0.contains("Studio") } })
+        _ = await s.clean(items.filter { $0.preselected || $0.tool == .models }) { _ in }
+        for path in ["Library/Caches/JetBrains/IDEA/LocalHistory/a", "Library/Caches/Google/AndroidStudio1/LocalHistory/a", "Library/Caches/ms-playwright/mcp-chrome/Cookies", ".cache/huggingface/token"] { XCTAssertTrue(there(path), path) }
+        XCTAssertFalse(there("Library/Caches/Google/Chrome/a")); XCTAssertFalse(there(".cache/huggingface/hub/a"))
+    }
+    func testOnlyIgnoredLogsAreOffered() async throws {
+        try rustProject(); try write("Developer/app/.gitignore", "target\nlogs/junk.log\n")
+        for name in ["junk", "tracked", "loose"] { try write("Developer/app/logs/\(name).log", String(repeating: "x", count: 1_100_000)) }
+        try git("Developer/app", "add", "logs/tracked.log"); age("Developer/app/logs"); age("Developer/app/target")
+        let s = scanner()
+        _ = await s.clean(await scan(s)) { _ in }
+        XCTAssertFalse(there("Developer/app/logs/junk.log")); XCTAssertTrue(there("Developer/app/logs/tracked.log")); XCTAssertTrue(there("Developer/app/logs/loose.log"))
+    }
+
     // MARK: Symlinks and roots
 
     func testSymlinksAreNeverFollowed() async throws {
@@ -178,6 +224,21 @@ final class SafetyTests: XCTestCase {
         XCTAssertEqual(item.blocked, "Locked")
         XCTAssertTrue(there("Developer/tree/new.txt"))
     }
+    func testWorktreeWorkThatGitHidesIsBlocked() async throws {
+        try worktree(); try git("Developer/app", "config", "status.showUntrackedFiles", "no")
+        try write("Developer/tree/new.txt"); age("Developer/tree")
+        var item = try treeItem(await scan(scanner()))
+        XCTAssertEqual(item.blocked, "1 uncommitted change")
+        try FileManager.default.removeItem(atPath: home + "/Developer/tree/new.txt")
+        try git("Developer/tree", "update-index", "--skip-worktree", "Cargo.toml"); try write("Developer/tree/Cargo.toml", "edited"); age("Developer/tree")
+        item = try treeItem(await scan(scanner()))
+        XCTAssertEqual(item.blocked, "Has files git was told not to check")
+    }
+    func testWorktreeHoldingAnotherCheckoutIsBlocked() async throws {
+        try worktree(); try write("Developer/tree/target/inner/file"); try git("Developer/tree/target/inner", "init", "-q"); age("Developer/tree")
+        let item = try treeItem(await scan(scanner()))
+        XCTAssertEqual(item.blocked, "Holds another git checkout")
+    }
     func testWorktreeAndItsBuildFolderTogether() async throws {
         try worktree(); try write("Developer/tree/target/CACHEDIR.TAG"); try write("Developer/tree/target/big", String(repeating: "x", count: 100_000)); age("Developer/tree")
         let s = scanner(), items = await scan(s).filter { $0.location.hasPrefix(home + "/Developer/tree") }
@@ -193,10 +254,15 @@ final class SafetyTests: XCTestCase {
         for (id, state) in [("a", #"{"state":"done","inFlight":{"tasks":0}}"#), ("b", #"{"state":"working"}"#), ("c", #"{"state":"done","inFlight":{"tasks":2}}"#)] {
             try write(".claude/jobs/\(id)/state.json", state); try write(".claude/jobs/\(id)/tmp/x")
         }
-        try write(".claude/projects/p/log.jsonl"); age(".claude")
+        try write(".claude/projects/p/log.jsonl"); try write(".claude/jobs/a/tmp/repo/.git/HEAD"); try write(".claude/jobs/a/tmp/repo/work"); age(".claude")
         let s = scanner(), items = await scan(s)
         XCTAssertEqual(items.count, 1)
+        try write(".claude/jobs/a/state.json", #"{"state":"working"}"#)
+        let resumed = await s.clean(items) { _ in }
+        XCTAssertEqual(resumed[0].problem, "The job is running again")
+        try write(".claude/jobs/a/state.json", #"{"state":"done"}"#)
         _ = await s.clean(items) { _ in }
+        XCTAssertTrue(there(".claude/jobs/a/tmp/repo/work"))
         XCTAssertFalse(there(".claude/jobs/a/tmp/x")); XCTAssertTrue(there(".claude/jobs/a/tmp"))
         XCTAssertTrue(there(".claude/jobs/b/tmp/x")); XCTAssertTrue(there(".claude/jobs/c/tmp/x")); XCTAssertTrue(there(".claude/projects/p/log.jsonl"))
     }

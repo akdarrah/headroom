@@ -87,33 +87,38 @@ public struct Sweeper: Sendable {
         var item = original
         item.units = []; item.size = 0; item.lastUsed = nil; item.blocked = nil; item.warning = nil; item.preselected = false
         switch item.action {
-        case .simulator, .runtime, .colima: return Machines.measure(original, busy: busy, now: now())
+        case .simulator, .runtime, .colima: return Machines.measure(item, busy: busy, now: now())
         case .remove, .worktree: break
         }
 
-        var kept: String?, size: Int64 = 0
+        var kept: String?, size: Int64 = 0, keptCheckout = false
+        if let job = item.jobState, Rules.finishedJob(job) == nil { item.blocked = "The job is running again"; return item }
         let now = now()
         for path in item.candidates {
             var st = stat()
             guard lstat(path, &st) == 0 else { continue }
             guard isAllowed(path, below: item.root) else { kept = "Outside the expected folder"; continue }
             if item.isBuildFolder, let reason = buildProblem(path) { kept = reason; continue }
-            let m = measureTree(path, now: now)
+            if item.isProjectLog, let reason = gitProblem(path, needsRepository: true) { kept = reason; continue }
+            let m = measureTree(path, now: now, arrival: item.isTemporary)
             size += m.size
             let recent = now.timeIntervalSince(m.newest) < item.idle
             if m.newest > item.lastUsed ?? .distantPast { item.lastUsed = m.newest }
             if m.crossesMount { kept = "Holds a mounted disk" }
             else if m.unreadable { kept = "Headroom can’t read all of it" }
-            else if item.skipCheckouts && m.hasCheckout { kept = "Holds a git checkout" }
+            else if item.skipCheckouts && (m.hasCheckout || m.nestedCheckout) { kept = "Holds a git checkout"; keptCheckout = true }
+            else if item.tool == .worktrees && m.nestedCheckout { kept = "Holds another git checkout" }
+            else if item.isTemporary && m.hasSocket { kept = "In use" }
             else if busy.uses(path) { kept = busy.reliable ? "In use" : "Couldn’t check whether it’s in use" }
+            else if item.isBuildFolder, busy.runs(in: (path as NSString).deletingLastPathComponent) { kept = "A program is running in this project" }
             else if recent {
                 kept = item.idle > 86400 ? "Changed in the last three days" : item.idle > 3600 ? "Changed today" : "Changed in the last hour"
             } else {
-                if m.hasCheckout, item.tool == .claude { item.warning = "Holds a git checkout" }
                 item.units.append(Unit(path: path, size: m.size))
             }
         }
         if let kept, item.units.isEmpty || item.allOrNothing { item.units = []; item.blocked = kept }
+        if keptCheckout, item.blocked == nil, item.tier == .review { item.warning = "Keeps the folders that hold git checkouts" }
         if case .worktree(let gitDir) = item.action, item.blocked == nil, let path = item.candidates.first {
             checkWorktree(path, gitDir: gitDir, item: &item)
         }
@@ -126,15 +131,21 @@ public struct Sweeper: Sendable {
 
     private func git(_ arguments: [String]) -> Output {
         // Never let a repository's own config start a program.
-        run("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] + arguments)
+        run("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "status.showUntrackedFiles=all"] + arguments, timeout: 600)
     }
 
     private func buildProblem(_ path: String) -> String? {
         let name = (path as NSString).lastPathComponent, parent = (path as NSString).deletingLastPathComponent
         guard let build = Rules.builds[name], isRealFolder(path), build.proof(path, parent) else { return "Not a build folder" }
+        return gitProblem(path, needsRepository: false)
+    }
+
+    /// Why git would miss this path, or nil when git ignores it and tracks nothing inside.
+    private func gitProblem(_ path: String, needsRepository: Bool) -> String? {
+        let name = (path as NSString).lastPathComponent, parent = (path as NSString).deletingLastPathComponent
         var dir = parent
         while dir.count > 1, !exists(dir + "/.git") { dir = (dir as NSString).deletingLastPathComponent }
-        guard dir.count > 1 else { return nil } // not in a repository; the proof stands alone
+        guard dir.count > 1 else { return needsRepository ? "Not in a git repository" : nil }
         let tracked = git(["-C", parent, "ls-files", "--", name])
         guard tracked.status == 0, tracked.text.isEmpty else { return "Holds files tracked by git" }
         return git(["-C", parent, "check-ignore", "-q", "--", name]).status == 0 ? nil : "Not ignored by git"
@@ -143,9 +154,14 @@ public struct Sweeper: Sendable {
     private func checkWorktree(_ path: String, gitDir: String, item: inout Item) {
         guard Rules.linkedGitDir(path + "/.git") == gitDir else { item.blocked = "Not a linked worktree"; return }
         let inner = git(["-C", path, "rev-parse", "--absolute-git-dir"])
-        let status = git(["-C", path, "status", "--porcelain", "-z", "--ignored"])
-        guard inner.status == 0, status.status == 0 else { item.blocked = "Git can’t read it"; return }
+        let status = git(["-C", path, "status", "--porcelain", "-z", "--ignored", "--untracked-files=all", "--ignore-submodules=none"])
+        let hidden = git(["-C", path, "ls-files", "-v"])
+        guard inner.status == 0, status.status == 0, hidden.status == 0 else { item.blocked = "Git can’t read it"; return }
         if exists(inner.text.trimmingCharacters(in: .newlines) + "/locked") { item.blocked = "Locked"; return }
+        // Files marked skip-worktree or assume-unchanged can hold edits that status never mentions.
+        if hidden.text.split(separator: "\n").contains(where: { $0.first == "S" || $0.first?.isLowercase == true }) {
+            item.blocked = "Has files git was told not to check"; return
+        }
         let lines = status.text.split(separator: "\0")
         let changes = lines.filter { !$0.hasPrefix("!! ") }.count
         if changes > 0 { item.blocked = changes == 1 ? "1 uncommitted change" : "\(changes) uncommitted changes"; return }
@@ -181,12 +197,19 @@ public struct Sweeper: Sendable {
         // Worktrees go first: deleting a build folder inside one would make it look recently changed.
         let isWorktree: (Item) -> Bool = { if case .worktree = $0.action { return true } else { return false } }
         let ordered = items.filter(isWorktree) + items.filter { !isWorktree($0) }
-        let busy = snapshot?() ?? Busy.snapshot(home: home)
+        var busy = snapshot?() ?? Busy.snapshot(home: home), checked = Date()
         var outcomes: [Outcome] = []
         for item in ordered {
             progress(item)
+            // A long clean must notice programs that start partway through.
+            if Date().timeIntervalSince(checked) > 5 { busy = snapshot?() ?? Busy.snapshot(home: home); checked = Date() }
             let fresh = measure(item, busy: busy)
             if let reason = fresh.blocked { outcomes.append(Outcome(item: item, removed: 0, problem: reason)); continue }
+            // Already gone, usually along with the worktree it was in.
+            if fresh.units.isEmpty, fresh.action == .remove { outcomes.append(Outcome(item: item, removed: 0)); continue }
+            if fresh.warning != item.warning || (item.preselected && !fresh.preselected) {
+                outcomes.append(Outcome(item: item, removed: 0, problem: "Changed since the scan")); continue
+            }
             outcomes.append(remove(fresh))
         }
         return outcomes
@@ -200,7 +223,7 @@ public struct Sweeper: Sendable {
         switch item.action {
         case .worktree(let gitDir):
             guard let path = item.units.first?.path else { return Outcome(item: item, removed: 0) }
-            return result(run("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "--git-dir=" + gitDir, "worktree", "remove", path], timeout: 600))
+            return result(git(["--git-dir=" + gitDir, "worktree", "remove", path]))
         case .simulator(let udid): return result(run("xcrun", ["simctl", "delete", udid], timeout: 300))
         case .runtime(let id): return result(run("xcrun", ["simctl", "runtime", "delete", id], timeout: 300))
         case .colima: return result(run("colima", ["delete", "--data", "--force"], timeout: 300))

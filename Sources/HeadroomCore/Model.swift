@@ -41,7 +41,12 @@ public struct Item: Codable, Identifiable, Sendable {
     var allOrNothing = false
     /// Leave alone any entry holding a git checkout.
     var skipCheckouts = false
+    /// Temporary files: moving one here counts as a change, and sockets are kept.
+    var isTemporary = false
     var isBuildFolder = false
+    var isProjectLog = false
+    /// A Claude job's state file, which must still say it is finished.
+    var jobState: String?
 
     // Filled in by Sweeper.measure.
     public internal(set) var units: [Unit] = []
