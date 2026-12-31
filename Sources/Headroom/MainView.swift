@@ -27,10 +27,11 @@ struct MainView: View {
     }
 
     private var warning: String {
-        let lost = store.chosen.filter { $0.tier == .review }.map(\.title)
+        let lost = store.chosen.filter { $0.tier == .review }
+            .map { item in item.warning.map { "\(item.title) (\($0))" } ?? item.title }
         guard !lost.isEmpty else { return "Only caches, build output, old logs and old temporary files are selected. You can’t undo this." }
-        let names = lost.prefix(5).joined(separator: ", ") + (lost.count > 5 ? ", and \(lost.count - 5) more" : "")
-        return "This includes items you chose from Review First: \(names). You can’t undo this."
+        let names = lost.prefix(5).joined(separator: "\n") + (lost.count > 5 ? "\nand \(lost.count - 5) more" : "")
+        return "This includes items you chose from Review First:\n\n\(names)\n\nYou can’t undo this."
     }
 
     private var header: some View {

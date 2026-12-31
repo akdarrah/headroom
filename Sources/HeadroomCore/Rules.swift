@@ -207,7 +207,10 @@ enum Rules {
         ".parcel-cache": Build(tool: .node, tier: .safe, detail: "Parcel cache.", proof: beside("package.json")),
         ".build": Build(tool: .xcode, tier: .safe, detail: "Swift package build output.", proof: beside("Package.swift")),
         ".gradle": Build(tool: .android, tier: .safe, detail: "Gradle project cache.", proof: beside("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")),
-        ".godot": Build(tool: .other, tier: .safe, detail: "Godot import cache.", proof: beside("project.godot")),
+        ".godot": Build(tool: .other, tier: .safe, detail: "Godot import cache.") { folder, parent in
+            // Android signing passwords live beside the cache.
+            exists(parent + "/project.godot") && !exists(folder + "/export_credentials.cfg")
+        },
         "build": Build(tool: .android, tier: .review, detail: "Android build output, including any APKs and mapping files.", proof: beside("build.gradle", "build.gradle.kts")),
         "node_modules": Build(tool: .node, tier: .review, detail: "Reinstall with your package manager. Local edits inside are lost.") { _, parent in
             exists(parent + "/package.json") && ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"].contains { exists(parent + "/" + $0) }
