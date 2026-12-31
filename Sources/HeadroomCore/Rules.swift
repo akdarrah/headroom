@@ -84,7 +84,7 @@ enum Rules {
                     add(.python, "Poetry environments", "Projects need poetry install before they run again.", dir + "/virtualenvs", .review)
                 } else if name == "lm-studio" {
                     // Chats and presets live beside the models.
-                    add(.models, "LM Studio models", "Download them again in LM Studio.", dir + "/models", .review)
+                    add(.models, "LM Studio models", "Download them again in LM Studio. Models you made or imported yourself would be lost.", dir + "/models", .review)
                 } else if name == "ms-playwright" {
                     // Its MCP server keeps signed-in browser profiles here too, so take only the browsers.
                     add(.browsers, "Playwright browsers", "Get them back with npx playwright install.", dir,
@@ -96,7 +96,7 @@ enum Rules {
                 }
             }
         }
-        add(.models, "LM Studio models", "Download them again in LM Studio.", h + "/.lmstudio/models", .review)
+        add(.models, "LM Studio models", "Download them again in LM Studio. Models you made or imported yourself would be lost.", h + "/.lmstudio/models", .review)
         add(.models, "Ollama models", "Run ollama pull to get them back. Models you made yourself would be lost.", h + "/.ollama/models", .review, configure: whole)
 
         // Chromium-based desktop apps keep web caches beside their data. These files identify one.
