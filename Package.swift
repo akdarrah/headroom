@@ -1,0 +1,13 @@
+// swift-tools-version: 5.10
+import PackageDescription
+
+let package = Package(
+    name: "Headroom",
+    platforms: [.macOS(.v14)],
+    targets: [
+        .target(name: "HeadroomCore"),
+        .executableTarget(name: "Headroom", dependencies: ["HeadroomCore"]),
+        .executableTarget(name: "headroomctl", dependencies: ["HeadroomCore"]),
+        .testTarget(name: "HeadroomCoreTests", dependencies: ["HeadroomCore"]),
+    ]
+)
