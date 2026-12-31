@@ -1,0 +1,216 @@
+import Foundation
+
+public struct Sweeper: Sendable {
+    public let home: String
+    let projectFolders: [String]
+    /// False when pointed at a test home: skip everything that lives outside it.
+    let system: Bool
+    var now: @Sendable () -> Date = { Date() }
+    var snapshot: (@Sendable () -> Busy)?
+
+    static let smallest: Int64 = 10_000_000
+    var smallest = Sweeper.smallest
+
+    public init(projectFolders extra: [String] = []) {
+        let override = ProcessInfo.processInfo.environment["HEADROOM_HOME"]
+        self.init(home: override ?? NSHomeDirectory(), extra: extra, system: override == nil)
+    }
+
+    init(home: String, extra: [String] = [], system: Bool) {
+        let home = canonical(home) ?? home
+        self.home = home
+        self.system = system
+        var folders: [String] = []
+        for path in Rules.commonProjectFolders.map({ home + "/" + $0 }) + extra {
+            guard let real = canonical(path), isRealFolder(real), Self.canHoldProjects(real, home: home), !folders.contains(real) else { continue }
+            folders.append(real)
+        }
+        // A folder inside another one is already covered.
+        projectFolders = folders.filter { f in !folders.contains { f.hasPrefix($0 + "/") } }
+    }
+
+    public static func canHoldProjects(_ path: String, home: String = NSHomeDirectory()) -> Bool {
+        guard let real = canonical(path) else { return false }
+        let outside = ["/System", "/Library", "/usr", "/bin", "/sbin", "/private", "/opt", "/Applications"].contains { real == $0 || real.hasPrefix($0 + "/") }
+        if real.hasPrefix(home + "/") { return !real.hasPrefix(home + "/Library") }
+        return !outside && real != "/" && real != "/Users" && real != home
+    }
+
+    /// Finds and measures everything, reporting each item as it is ready.
+    public func scan(found: @escaping @Sendable (Item) -> Void) async {
+        let busy = snapshot?() ?? Busy.snapshot(home: home)
+        await withTaskGroup(of: [Item].self) { sources in
+            sources.addTask { Rules.fixed(home: home) }
+            for folder in projectFolders { sources.addTask { Rules.projects(in: folder, home: home) } }
+            if system {
+                sources.addTask { Rules.temporary() }
+                sources.addTask { Machines.items(home: home) }
+            }
+            await withTaskGroup(of: Void.self) { sizing in
+                var running = 0
+                for await items in sources {
+                    for item in items {
+                        if running >= 6 { await sizing.next(); running -= 1 }
+                        running += 1
+                        sizing.addTask {
+                            let measured = measure(item, busy: busy)
+                            if measured.size >= smallest, !Task.isCancelled { found(measured) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Safety
+
+    /// Folders that must survive whatever the rules say.
+    private var protected: [String] {
+        ["", "/Library", "/Documents", "/Desktop", "/Pictures", "/Movies", "/Music", "/Downloads", "/.ssh", "/.gnupg", "/.config",
+         "/.claude/projects", "/Library/Keychains", "/Library/Mail", "/Library/Messages", "/Library/Mobile Documents"].map { home + $0 }
+    }
+
+    func isAllowed(_ path: String, below root: String) -> Bool {
+        let parent = (path as NSString).deletingLastPathComponent
+        return root.count > 1 && root != home
+            && path.hasPrefix(root + "/") && !path.contains("/../") && !path.hasSuffix("/..")
+            && canonical(root) == root && canonical(parent) == parent
+            && !(protected + projectFolders).contains { $0 == path || $0.hasPrefix(path + "/") }
+    }
+
+    /// Works out what may be deleted right now. The scan and the deletion both go through here.
+    func measure(_ original: Item, busy: Busy) -> Item {
+        var item = original
+        item.units = []; item.size = 0; item.lastUsed = nil; item.blocked = nil; item.warning = nil; item.preselected = false
+        switch item.action {
+        case .simulator, .runtime, .colima: return Machines.measure(original, busy: busy, now: now())
+        case .remove, .worktree: break
+        }
+
+        var kept: String?, size: Int64 = 0
+        let now = now()
+        for path in item.candidates {
+            var st = stat()
+            guard lstat(path, &st) == 0 else { continue }
+            guard isAllowed(path, below: item.root) else { kept = "Outside the expected folder"; continue }
+            if item.isBuildFolder, let reason = buildProblem(path) { kept = reason; continue }
+            let m = measureTree(path, now: now)
+            size += m.size
+            let recent = now.timeIntervalSince(m.newest) < item.idle
+            if m.newest > item.lastUsed ?? .distantPast { item.lastUsed = m.newest }
+            if m.crossesMount { kept = "Holds a mounted disk" }
+            else if m.unreadable { kept = "Headroom can’t read all of it" }
+            else if item.skipCheckouts && m.hasCheckout { kept = "Holds a git checkout" }
+            else if busy.uses(path) { kept = busy.reliable ? "In use" : "Couldn’t check whether it’s in use" }
+            else if recent {
+                kept = item.idle > 86400 ? "Changed in the last three days" : item.idle > 3600 ? "Changed today" : "Changed in the last hour"
+            } else {
+                if m.hasCheckout, item.tool == .claude { item.warning = "Holds a git checkout" }
+                item.units.append(Unit(path: path, size: m.size))
+            }
+        }
+        if let kept, item.units.isEmpty || item.allOrNothing { item.units = []; item.blocked = kept }
+        if case .worktree(let gitDir) = item.action, item.blocked == nil, let path = item.candidates.first {
+            checkWorktree(path, gitDir: gitDir, item: &item)
+        }
+        if item.blocked != nil { item.units = []; item.size = size }
+        else { item.size = item.units.reduce(0) { $0 + $1.size } }
+        item.preselected = item.tier == .safe && item.blocked == nil && !item.units.isEmpty
+            && now.timeIntervalSince(item.lastUsed ?? .distantPast) >= item.fresh
+        return item
+    }
+
+    private func git(_ arguments: [String]) -> Output {
+        // Never let a repository's own config start a program.
+        run("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"] + arguments)
+    }
+
+    private func buildProblem(_ path: String) -> String? {
+        let name = (path as NSString).lastPathComponent, parent = (path as NSString).deletingLastPathComponent
+        guard let build = Rules.builds[name], isRealFolder(path), build.proof(path, parent) else { return "Not a build folder" }
+        var dir = parent
+        while dir.count > 1, !exists(dir + "/.git") { dir = (dir as NSString).deletingLastPathComponent }
+        guard dir.count > 1 else { return nil } // not in a repository; the proof stands alone
+        guard git(["-C", parent, "check-ignore", "-q", "--", name]).status == 0 else { return "Not ignored by git" }
+        let tracked = git(["-C", parent, "ls-files", "--", name])
+        return tracked.status == 0 && tracked.text.isEmpty ? nil : "Holds files tracked by git"
+    }
+
+    private func checkWorktree(_ path: String, gitDir: String, item: inout Item) {
+        guard Rules.linkedGitDir(path + "/.git") == gitDir else { item.blocked = "Not a linked worktree"; return }
+        let inner = git(["-C", path, "rev-parse", "--absolute-git-dir"])
+        let status = git(["-C", path, "status", "--porcelain", "-z", "--ignored"])
+        guard inner.status == 0, status.status == 0 else { item.blocked = "Git can’t read it"; return }
+        if exists(inner.text.trimmingCharacters(in: .newlines) + "/locked") { item.blocked = "Locked"; return }
+        let lines = status.text.split(separator: "\0")
+        let changes = lines.filter { !$0.hasPrefix("!! ") }.count
+        if changes > 0 { item.blocked = changes == 1 ? "1 uncommitted change" : "\(changes) uncommitted changes"; return }
+
+        let attached = git(["-C", path, "symbolic-ref", "-q", "HEAD"]).status == 0
+        let elsewhere = attached ? ["--remotes"] : ["--branches", "--remotes", "--tags"]
+        let ahead = git(["-C", path, "rev-list", "--count", "HEAD", "--not"] + elsewhere)
+        guard ahead.status == 0, let count = Int(ahead.text.trimmingCharacters(in: .whitespacesAndNewlines)) else { item.blocked = "Git can’t read it"; return }
+        if count > 0, !attached { item.blocked = count == 1 ? "1 commit on no branch" : "\(count) commits on no branch"; return }
+
+        // Ignored files such as .env vanish with the worktree, so name the ones that aren't build output.
+        let ignored = lines.filter { $0.hasPrefix("!! ") }.map { String($0.dropFirst(3)) }.filter { entry in
+            let name = (entry.hasSuffix("/") ? String(entry.dropLast()) : entry).split(separator: "/").last.map(String.init) ?? entry
+            return Rules.builds[name] == nil && !name.hasSuffix(".log") && !["log", "tmp", ".DS_Store", "dist", "__pycache__"].contains(name)
+        }
+        var notes: [String] = []
+        if count > 0 { notes.append("\(count) unpushed \(count == 1 ? "commit" : "commits") (kept on its branch)") }
+        if !ignored.isEmpty { notes.append("also deletes " + ignored.prefix(3).joined(separator: ", ") + (ignored.count > 3 ? " and \(ignored.count - 3) more" : "")) }
+        if !notes.isEmpty { item.warning = notes.joined(separator: "; ") }
+    }
+
+    // MARK: Cleaning
+
+    public struct Outcome: Sendable, Identifiable {
+        public var id: String { item.id }
+        public var item: Item
+        public var removed: Int64
+        public var problem: String?
+    }
+
+    /// Checks every item again, then deletes what still passes.
+    public func clean(_ items: [Item], progress: @escaping @Sendable (Item) -> Void) async -> [Outcome] {
+        // Worktrees go first: deleting a build folder inside one would make it look recently changed.
+        let isWorktree: (Item) -> Bool = { if case .worktree = $0.action { return true } else { return false } }
+        let ordered = items.filter(isWorktree) + items.filter { !isWorktree($0) }
+        let busy = snapshot?() ?? Busy.snapshot(home: home)
+        var outcomes: [Outcome] = []
+        for item in ordered {
+            progress(item)
+            let fresh = measure(item, busy: busy)
+            if let reason = fresh.blocked { outcomes.append(Outcome(item: item, removed: 0, problem: reason)); continue }
+            outcomes.append(remove(fresh))
+        }
+        return outcomes
+    }
+
+    private func remove(_ item: Item) -> Outcome {
+        func result(_ o: Output) -> Outcome {
+            let why = o.error.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Outcome(item: item, removed: o.status == 0 ? item.size : 0, problem: o.status == 0 ? nil : why.isEmpty ? "The command failed" : why)
+        }
+        switch item.action {
+        case .worktree(let gitDir):
+            guard let path = item.units.first?.path else { return Outcome(item: item, removed: 0) }
+            return result(run("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "--git-dir=" + gitDir, "worktree", "remove", path], timeout: 600))
+        case .simulator(let udid): return result(run("xcrun", ["simctl", "delete", udid], timeout: 300))
+        case .runtime(let id): return result(run("xcrun", ["simctl", "runtime", "delete", id], timeout: 300))
+        case .colima: return result(run("colima", ["delete", "--data", "--force"], timeout: 300))
+        case .remove:
+            var removed: Int64 = 0, problem: String?
+            for unit in item.units where isAllowed(unit.path, below: item.root) {
+                do { try FileManager.default.removeItem(atPath: unit.path); removed += unit.size } catch {
+                    // Go's module cache is read-only. -P keeps chmod from following symlinks.
+                    _ = run("chmod", ["-RP", "u+w", unit.path], timeout: 300)
+                    do { try FileManager.default.removeItem(atPath: unit.path); removed += unit.size }
+                    catch { if exists(unit.path) { problem = error.localizedDescription } }
+                }
+            }
+            return Outcome(item: item, removed: removed, problem: problem)
+        }
+    }
+}

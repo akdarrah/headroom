@@ -9,4 +9,4 @@ A Mac app that finds and clears the space development work eats: build folders, 
 
 `HEADROOM_HOME=/some/folder` points the app or CLI at a different home folder, for testing without touching real files.
 
-The rules are in `Sources/HeadroomCore/Rules.swift`, the safety checks in `Scanner.swift`, and the design in `docs/superpowers/specs`.
+The rules are in `Sources/HeadroomCore/Rules.swift`, the safety checks in `Sweeper.swift`, and the design in `docs/superpowers/specs`.

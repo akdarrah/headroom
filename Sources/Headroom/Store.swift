@@ -1,0 +1,108 @@
+import HeadroomCore
+import SwiftUI
+import UserNotifications
+
+@MainActor @Observable
+final class Store {
+    enum Phase: Equatable { case ready, scanning, cleaning(String) }
+
+    private(set) var disk = Disk.current()
+    private(set) var items: [Item] = []
+    private(set) var phase = Phase.ready
+    private(set) var outcomes: [Sweeper.Outcome] = []
+    private(set) var hasScanned = false
+    var selected: Set<String> = []
+
+    init() {
+        checkSpace()
+        // ponytail: polling is enough for a number that only matters when it gets low
+        Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkSpace() }
+        }
+    }
+
+    var chosen: [Item] { items.filter { selected.contains($0.id) && $0.blocked == nil } }
+    var chosenSize: Int64 { totalSize(chosen) }
+    var safeSize: Int64 { totalSize(items.filter { $0.tier == .safe && $0.blocked == nil }) }
+    var reviewSize: Int64 { totalSize(items.filter { $0.blocked == nil }) - safeSize }
+    var skipped: [Sweeper.Outcome] { outcomes.filter { $0.problem != nil } }
+    var removed: Int64 { outcomes.reduce(0) { $0 + $1.removed } }
+
+    struct Group: Identifiable { var tool: Tool; var items: [Item]; var size: Int64; var id: Tool { tool } }
+
+    func groups(_ tier: Tier) -> [Group] {
+        Dictionary(grouping: items.filter { $0.tier == tier }, by: \.tool)
+            .map { tool, items in
+                let sorted = items.sorted { ($0.blocked == nil ? 0 : 1, -$0.size, $0.id) < ($1.blocked == nil ? 0 : 1, -$1.size, $1.id) }
+                return Group(tool: tool, items: sorted, size: totalSize(sorted.filter { $0.blocked == nil }))
+            }
+            .sorted { ($0.size, $1.tool.rawValue) > ($1.size, $0.tool.rawValue) }
+    }
+
+    func scan() {
+        guard phase == .ready else { return }
+        outcomes = []
+        Task { await rescan() }
+    }
+
+    private func rescan() async {
+        phase = .scanning
+        items = []; selected = []
+        let (stream, feed) = AsyncStream.makeStream(of: Item.self)
+        let sweeper = Self.sweeper()
+        Task.detached { await sweeper.scan { feed.yield($0) }; feed.finish() }
+        for await item in stream {
+            items.append(item)
+            if item.preselected { selected.insert(item.id) }
+        }
+        hasScanned = true
+        checkSpace()
+        phase = .ready
+    }
+
+    func clean() {
+        let chosen = chosen
+        guard phase == .ready, !chosen.isEmpty else { return }
+        phase = .cleaning("")
+        Task {
+            let sweeper = Self.sweeper()
+            outcomes = await Task.detached {
+                await sweeper.clean(chosen) { item in Task { @MainActor in self.report(item) } }
+            }.value
+            await rescan()
+        }
+    }
+
+    private func report(_ item: Item) {
+        if case .cleaning = phase { phase = .cleaning(item.title) }
+    }
+
+    func dismissOutcome() { outcomes = [] }
+
+    private static func sweeper() -> Sweeper {
+        Sweeper(projectFolders: UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [])
+    }
+
+    // MARK: Low space
+
+    static let defaultWarning = 20
+    private var warning: Int64 { Int64(UserDefaults.standard.object(forKey: "warnBelow") as? Int ?? Self.defaultWarning) * 1_000_000_000 }
+    var isLow: Bool { disk.free < warning }
+
+    func checkSpace() {
+        disk = Disk.current()
+        let defaults = UserDefaults.standard
+        let last = defaults.object(forKey: "lastWarned") as? Date ?? .distantPast
+        guard isLow, Bundle.main.bundleIdentifier != nil, Date().timeIntervalSince(last) > 86400 else { return }
+        defaults.set(Date(), forKey: "lastWarned")
+        let free = disk.free.size
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Your disk is almost full"
+            content.body = "\(free) left. Open Headroom to see what you can clear."
+            try? await center.add(UNNotificationRequest(identifier: "low-space", content: content, trigger: nil))
+        }
+    }
+}
