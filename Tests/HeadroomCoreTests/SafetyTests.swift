@@ -204,10 +204,10 @@ final class SafetyTests: XCTestCase {
 
     func testCleanWorktreeIsRemovedAndBranchSurvives() async throws {
         try worktree(); try write("Developer/tree/new.txt"); try git("Developer/tree", "add", "."); try git("Developer/tree", "commit", "-qm", "work")
-        try write("Developer/tree/.env"); age("Developer/tree")
+        try write("Developer/tree/.env"); try write("Developer/tree/target/debug/a"); age("Developer/tree")
         let s = scanner(), item = try treeItem(await scan(s))
         XCTAssertNil(item.blocked); XCTAssertFalse(item.preselected)
-        XCTAssertTrue(item.warning?.contains("unpushed") == true); XCTAssertTrue(item.warning?.contains(".env") == true)
+        XCTAssertTrue(item.warning?.contains("unpushed") == true); XCTAssertTrue(item.warning?.hasSuffix("also deletes .env") == true, "build output is not worth naming")
         let done = await s.clean([item]) { _ in }
         XCTAssertNil(done[0].problem); XCTAssertFalse(there("Developer/tree"))
         try git("Developer/app", "cat-file", "-e", "side:new.txt")

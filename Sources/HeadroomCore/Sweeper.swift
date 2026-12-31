@@ -131,7 +131,7 @@ public struct Sweeper: Sendable {
 
     private func git(_ arguments: [String]) -> Output {
         // Never let a repository's own config start a program.
-        run("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "status.showUntrackedFiles=all"] + arguments, timeout: 600)
+        run("git", ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "status.showUntrackedFiles=normal"] + arguments, timeout: 600)
     }
 
     private func buildProblem(_ path: String) -> String? {
@@ -154,7 +154,7 @@ public struct Sweeper: Sendable {
     private func checkWorktree(_ path: String, gitDir: String, item: inout Item) {
         guard Rules.linkedGitDir(path + "/.git") == gitDir else { item.blocked = "Not a linked worktree"; return }
         let inner = git(["-C", path, "rev-parse", "--absolute-git-dir"])
-        let status = git(["-C", path, "status", "--porcelain", "-z", "--ignored", "--untracked-files=all", "--ignore-submodules=none"])
+        let status = git(["-C", path, "status", "--porcelain", "-z", "--ignored", "--untracked-files=normal", "--ignore-submodules=none"])
         let hidden = git(["-C", path, "ls-files", "-v"])
         guard inner.status == 0, status.status == 0, hidden.status == 0 else { item.blocked = "Git can’t read it"; return }
         if exists(inner.text.trimmingCharacters(in: .newlines) + "/locked") { item.blocked = "Locked"; return }
