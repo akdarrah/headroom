@@ -23,7 +23,13 @@ final class Store {
         UserDefaults.standard.set(Array(unchecked), forKey: "unchecked")
     }
 
-    init() {
+    private let sweeper: () -> Sweeper
+
+    /// Tests pass their own sweeper so they can never reach the real home folder.
+    init(sweeper: @escaping () -> Sweeper = {
+        Sweeper(projectFolders: UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [])
+    }) {
+        self.sweeper = sweeper
         UserDefaults.standard.register(defaults: ["warnBelow": Self.defaultWarning])
         checkSpace()
         // ponytail: polling is enough for a number that only matters when it gets low
@@ -38,6 +44,16 @@ final class Store {
     var reviewSize: Int64 { totalSize(items.filter { $0.blocked == nil }) - safeSize }
     var skipped: [Sweeper.Outcome] { outcomes.filter { $0.problem != nil } }
     var removed: Int64 { outcomes.reduce(0) { $0 + $1.removed } }
+
+    /// Names everything the user added from Review First and what each one costs.
+    var confirmation: String {
+        let lost = chosen.filter { $0.tier == .review }
+            .sorted { $0.warning != nil && $1.warning == nil }
+            .map { "• \($0.title): \($0.warning ?? $0.detail)" }
+        guard !lost.isEmpty else { return "Only caches, build output, old logs and old temporary files are selected. You can’t undo this." }
+        let names = lost.prefix(8).joined(separator: "\n") + (lost.count > 8 ? "\nand \(lost.count - 8) more" : "")
+        return "This includes items you chose from Review First:\n\n\(names)\n\nYou can’t undo this."
+    }
 
     /// The ID includes the tier: both list sections can show the same tool, and List mixes up rows that share an ID.
     struct Group: Identifiable { var tier: Tier; var tool: Tool; var items: [Item]; var size: Int64; var id: String { tier.rawValue + tool.rawValue } }
@@ -54,6 +70,7 @@ final class Store {
     func scan() {
         guard phase == .ready else { scanAgain = true; return }
         outcomes = []
+        phase = .scanning // now, so a second press cannot start another scan
         Task { await rescan() }
     }
 
@@ -62,7 +79,7 @@ final class Store {
         phase = .scanning
         items = []; selected = []
         let (stream, feed) = AsyncStream.makeStream(of: Item.self)
-        let sweeper = Self.sweeper()
+        let sweeper = self.sweeper()
         Task.detached { await sweeper.scan { feed.yield($0) }; feed.finish() }
         for await item in stream {
             items.append(item)
@@ -80,7 +97,7 @@ final class Store {
         phase = .cleaning("")
         outcomes = []
         Task {
-            let sweeper = Self.sweeper()
+            let sweeper = self.sweeper()
             outcomes = await Task.detached {
                 await sweeper.clean(chosen) { item in Task { @MainActor in self.report(item) } }
             }.value
@@ -93,10 +110,6 @@ final class Store {
     }
 
     func dismissOutcome() { outcomes = [] }
-
-    private static func sweeper() -> Sweeper {
-        Sweeper(projectFolders: UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [])
-    }
 
     // MARK: Low space
 

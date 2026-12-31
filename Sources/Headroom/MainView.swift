@@ -23,16 +23,7 @@ struct MainView: View {
         .task { if !store.hasScanned { store.scan() } }
         .confirmationDialog("Delete \(store.chosenSize.size) from this Mac?", isPresented: $confirming) {
             Button("Delete", role: .destructive) { store.clean() }
-        } message: { Text(warning) }
-    }
-
-    private var warning: String {
-        let lost = store.chosen.filter { $0.tier == .review }
-            .sorted { $0.warning != nil && $1.warning == nil }
-            .map { "• \($0.title): \($0.warning ?? $0.detail)" }
-        guard !lost.isEmpty else { return "Only caches, build output, old logs and old temporary files are selected. You can’t undo this." }
-        let names = lost.prefix(8).joined(separator: "\n") + (lost.count > 8 ? "\nand \(lost.count - 8) more" : "")
-        return "This includes items you chose from Review First:\n\n\(names)\n\nYou can’t undo this."
+        } message: { Text(store.confirmation) }
     }
 
     private var header: some View {
