@@ -41,7 +41,11 @@ public struct Sweeper: Sendable {
         let busy = snapshot?() ?? Busy.snapshot(home: home)
         await withTaskGroup(of: [Item].self) { sources in
             sources.addTask { Rules.fixed(home: home) }
-            for folder in projectFolders { sources.addTask { Rules.projects(in: folder, home: home) } }
+            for folder in projectFolders {
+                for project in children(folder) where isRealFolder(project) {
+                    sources.addTask { Rules.project(project, in: folder) }
+                }
+            }
             if system {
                 sources.addTask { Rules.temporary() }
                 sources.addTask { Machines.items(home: home) }
@@ -50,7 +54,7 @@ public struct Sweeper: Sendable {
                 var running = 0
                 for await items in sources {
                     for item in items {
-                        if running >= 6 { await sizing.next(); running -= 1 }
+                        if running >= 8 { await sizing.next(); running -= 1 }
                         running += 1
                         sizing.addTask {
                             let measured = measure(item, busy: busy)
@@ -116,7 +120,7 @@ public struct Sweeper: Sendable {
         if item.blocked != nil { item.units = []; item.size = size }
         else { item.size = item.units.reduce(0) { $0 + $1.size } }
         item.preselected = item.tier == .safe && item.blocked == nil && !item.units.isEmpty
-            && now.timeIntervalSince(item.lastUsed ?? .distantPast) >= item.fresh
+            && (item.fresh == 0 || now.timeIntervalSince(item.lastUsed ?? .distantPast) >= item.fresh)
         return item
     }
 
@@ -131,9 +135,9 @@ public struct Sweeper: Sendable {
         var dir = parent
         while dir.count > 1, !exists(dir + "/.git") { dir = (dir as NSString).deletingLastPathComponent }
         guard dir.count > 1 else { return nil } // not in a repository; the proof stands alone
-        guard git(["-C", parent, "check-ignore", "-q", "--", name]).status == 0 else { return "Not ignored by git" }
         let tracked = git(["-C", parent, "ls-files", "--", name])
-        return tracked.status == 0 && tracked.text.isEmpty ? nil : "Holds files tracked by git"
+        guard tracked.status == 0, tracked.text.isEmpty else { return "Holds files tracked by git" }
+        return git(["-C", parent, "check-ignore", "-q", "--", name]).status == 0 ? nil : "Not ignored by git"
     }
 
     private func checkWorktree(_ path: String, gitDir: String, item: inout Item) {

@@ -3,13 +3,13 @@ import Foundation
 /// A snapshot of every path something on this Mac is using.
 struct Busy: Sendable {
     private var paths: [String] = []   // sorted
-    private var commands = Data()
+    private var commands: [UInt8] = []
     /// False when the check itself failed; then everything counts as in use.
     private(set) var reliable = true
 
     init(paths: [String], commands: String = "") {
         self.paths = paths.sorted()
-        self.commands = Data(commands.utf8)
+        self.commands = Array(commands.utf8)
     }
 
     static var broken: Busy { var b = Busy(paths: []); b.reliable = false; return b }
@@ -49,6 +49,6 @@ struct Busy: Sendable {
             }
             if low < paths.count, paths[low] == path || paths[low].hasPrefix(path + "/") { return true }
         }
-        return commands.range(of: Data(path.utf8)) != nil
+        return memmem(commands, commands.count, path, path.utf8.count) != nil // far faster than Data.range(of:)
     }
 }

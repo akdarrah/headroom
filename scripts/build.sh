@@ -10,7 +10,11 @@ APP=dist/Headroom.app
 swift build -c release --arch arm64 --arch x86_64
 BIN=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN/Headroom" "$BIN/headroomctl" "$APP/Contents/MacOS/"
+# SwiftPM stamps the minimum macOS as the SDK version, which makes macOS draw the app in its old style.
+SDK=$(xcrun --sdk macosx --show-sdk-version)
+for tool in Headroom headroomctl; do
+  xcrun vtool -set-build-version macos 14.0 "$SDK" -replace -output "$APP/Contents/MacOS/$tool" "$BIN/$tool"
+done
 swift scripts/icon.swift dist/AppIcon.iconset
 iconutil -c icns dist/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST

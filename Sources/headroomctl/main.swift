@@ -8,7 +8,10 @@ final class Results: @unchecked Sendable {
     var sorted: [Item] { lock.withLock { items.sorted { $0.size > $1.size } } }
 }
 let results = Results()
-await Sweeper(projectFolders: UserDefaults(suiteName: "com.akdarrah.headroom")?.stringArray(forKey: "projectFolders") ?? []).scan { results.add($0) }
+// Inside the app bundle the app's settings are already the standard ones.
+let app = "com.akdarrah.headroom"
+let defaults = Bundle.main.bundleIdentifier == app ? UserDefaults.standard : UserDefaults(suiteName: app)
+await Sweeper(projectFolders: defaults?.stringArray(forKey: "projectFolders") ?? []).scan { results.add($0) }
 let items = results.sorted
 if CommandLine.arguments.contains("--json") {
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; encoder.dateEncodingStrategy = .iso8601

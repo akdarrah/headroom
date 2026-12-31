@@ -28,13 +28,14 @@ final class Store {
     var skipped: [Sweeper.Outcome] { outcomes.filter { $0.problem != nil } }
     var removed: Int64 { outcomes.reduce(0) { $0 + $1.removed } }
 
-    struct Group: Identifiable { var tool: Tool; var items: [Item]; var size: Int64; var id: Tool { tool } }
+    /// The ID includes the tier: both list sections can show the same tool, and List mixes up rows that share an ID.
+    struct Group: Identifiable { var tier: Tier; var tool: Tool; var items: [Item]; var size: Int64; var id: String { tier.rawValue + tool.rawValue } }
 
     func groups(_ tier: Tier) -> [Group] {
         Dictionary(grouping: items.filter { $0.tier == tier }, by: \.tool)
             .map { tool, items in
                 let sorted = items.sorted { ($0.blocked == nil ? 0 : 1, -$0.size, $0.id) < ($1.blocked == nil ? 0 : 1, -$1.size, $1.id) }
-                return Group(tool: tool, items: sorted, size: totalSize(sorted.filter { $0.blocked == nil }))
+                return Group(tier: tier, tool: tool, items: sorted, size: totalSize(sorted.filter { $0.blocked == nil }))
             }
             .sorted { ($0.size, $1.tool.rawValue) > ($1.size, $0.tool.rawValue) }
     }

@@ -200,11 +200,11 @@ enum Rules {
 
     static let commonProjectFolders = ["Developer", "Projects", "Code", "dev", "src", "Sites", "workspace", "repos", "GitHub", "git"]
 
-    static func projects(in folder: String, home: String) -> [Item] {
+    static func project(_ project: String, in folder: String) -> [Item] {
         var items: [Item] = [], logs: [String] = []
-        walk(folder) { e in
+        walk(project) { e in
             let info = Int32(e.pointee.fts_info), level = e.pointee.fts_level
-            if level == 0 { return true }
+            if level == 0 { return entryName(e) != "node_modules" }
             let name = entryName(e)
             if info == FTS_F {
                 let path = String(cString: e.pointee.fts_path)
@@ -233,7 +233,7 @@ enum Rules {
             return name != "node_modules"
         }
         if !logs.isEmpty {
-            var item = Item(id: folder + "#logs", .logs, "Project logs", "Log files over 1 MB, untouched for a day.", .safe, root: folder, candidates: logs)
+            var item = Item(id: project + "#logs", .logs, "\((project as NSString).lastPathComponent) logs", "Log files over 1 MB, untouched for a day.", .safe, root: folder, candidates: logs)
             item.idle = day
             items.append(item)
         }
