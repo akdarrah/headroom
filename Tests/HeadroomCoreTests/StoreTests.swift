@@ -25,7 +25,7 @@ import XCTest
         XCTAssertFalse(store.confirmation.contains("Review First"))
 
         store.select(try item(.node), false); store.select(try item(.worktrees), true); store.select(try item(.models), true)
-        XCTAssertTrue(store.confirmation.contains("• tree: also deletes .env"), store.confirmation)
+        XCTAssertTrue(store.confirmation.contains("• tree: 1 unpushed commit (kept on its branch); also deletes .env"), store.confirmation)
         XCTAssertTrue(store.confirmation.contains("• Whisper models: "))
         XCTAssertEqual(store.chosenSize, totalSize([try item(.rust), try item(.worktrees), try item(.models)]))
 
