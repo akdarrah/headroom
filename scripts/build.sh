@@ -45,8 +45,8 @@ if [ -z "$IDENTITY" ]; then
     if security find-certificate -a -Z -p | awk -v h="$hash" '/SHA-1/{on=($3==h)} on' | openssl x509 -noout -subject 2>/dev/null | grep -q 5FQ5X7L68A; then IDENTITY=$hash; fi
   done < <(security find-identity -v -p codesigning | grep -oE '[0-9A-F]{40}')
 fi
-codesign --force --options runtime --sign "${IDENTITY:--}" "$APP/Contents/MacOS/headroomctl"
-codesign --force --options runtime --sign "${IDENTITY:--}" "$APP"
+codesign --force --options runtime ${HEADROOM_IDENTITY:+--timestamp} --sign "${IDENTITY:--}" "$APP/Contents/MacOS/headroomctl"
+codesign --force --options runtime ${HEADROOM_IDENTITY:+--timestamp} --sign "${IDENTITY:--}" "$APP"
 codesign --verify --strict "$APP"
 ditto -c -k --keepParent "$APP" dist/Headroom.zip
 rm -rf dist/AppIcon.iconset

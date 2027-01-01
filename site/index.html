@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headroom: free up disk space on a developer’s Mac</title>
+<meta name="description" content="Headroom is a free Mac app that finds the build folders, caches, simulators and forgotten AI worktrees filling your disk, and clears them safely. Made for people who build software with AI.">
+<link rel="icon" href="favicon.png">
+<link rel="canonical" href="https://headroom.onsublevel.com/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Headroom. Room to build.">
+<meta property="og:description" content="A free Mac app that finds what development leaves behind, and clears it safely.">
+<meta property="og:url" content="https://headroom.onsublevel.com/">
+<meta property="og:image" content="https://headroom.onsublevel.com/img/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Headroom","operatingSystem":"macOS 14 or later","applicationCategory":"UtilitiesApplication","softwareVersion":"1.1.0","url":"https://headroom.onsublevel.com/","image":"https://headroom.onsublevel.com/img/share.png","description":"Finds the build folders, caches, simulators and worktrees that fill a developer's Mac, and clears them safely.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@type":"Organization","name":"AKDARRAH LLC"}}
+</script>
+</head>
+<body>
+<nav aria-label="Headroom">
+  <div class="wide">
+    <a class="brand" href="#top"><img src="img/icon.webp" width="28" height="28" alt="">Headroom</a>
+    <span class="links"><a href="#find">What it finds</a><a href="#safe">Safety</a><a href="#questions">Questions</a></span>
+    <a class="button small" data-get href="#get">Download</a>
+  </div>
+</nav>
+
+<main id="top">
+<header class="hero">
+  <img class="icon" src="img/icon.webp" width="112" height="112" alt="Headroom app icon">
+  <h1>Room to build.</h1>
+  <p class="lead">Headroom finds what software development leaves behind on your Mac, and clears it safely.</p>
+  <p><a class="button" data-get href="#get">Download for Mac</a></p>
+  <p class="small">Free. For macOS 14 or later, on Apple silicon and Intel.</p>
+  <img class="window" src="img/clean.webp" width="1520" height="1360" alt="Headroom’s Clean Up page. 18.9 GB is available, and 48.83 GB of Rust, Xcode, Android and Node.js files are marked safe to delete.">
+</header>
+
+<section class="dark" aria-labelledby="why">
+  <div class="text">
+    <h2 id="why">You wrote 2.7 MB of code.<br><span>Your Mac stored 19.2 GB.</span></h2>
+    <p class="lead">That is one real Rust project, on the Mac Headroom was made on. The rest is build output, and every extra copy of the project an AI agent works in can build its own.</p>
+  </div>
+  <figure class="scale" id="scale">
+    <div class="track"><i class="code"></i><i class="output"></i></div>
+    <figcaption><span><b>2.7 MB</b>The code</span><span class="end"><b>19.2 GB</b>What building it left behind</span></figcaption>
+  </figure>
+  <p class="note">The white line is the code, drawn far too wide. At true scale you couldn’t see it. Measured January 1, 2027.</p>
+</section>
+
+<section class="feature" id="find">
+  <div class="text">
+    <h2>See where it all went.</h2>
+    <p class="lead">One project and three AI agents add up to four copies of the same build folder. Headroom lists each one with its size, its age, and what it takes to get it back.</p>
+  </div>
+  <img class="window" loading="lazy" src="img/open.webp" width="1520" height="1360" alt="The Rust group opened, showing five build folders. Three belong to AI agents’ worktrees.">
+</section>
+
+<section class="tiles" aria-label="Features">
+  <article class="tile tall blue">
+    <h3>Your disk, drawn to size.</h3>
+    <p>The map shows your home folder by size. Click a block to look inside it.</p>
+    <img loading="lazy" src="img/map.webp" width="1160" height="830" alt="Disk Map, with the Developer folder as the largest block">
+  </article>
+  <article class="tile tall">
+    <h3>The big ones, first.</h3>
+    <p>Every large file in one list: old installers, disk images and screen recordings.</p>
+    <img loading="lazy" src="img/large.webp" width="1160" height="770" alt="Large Files, listing a 3.1 GB disk image and a 2.9 GB recording">
+  </article>
+  <article class="tile full trees">
+    <div><h3>AI agents move on. Their checkouts don’t.</h3>
+    <p>Each agent can work in its own copy of your project, called a worktree. Headroom finds the ones left behind, warns you about work that isn’t pushed, and keeps the branch when you remove one.</p></div>
+    <img loading="lazy" src="img/worktrees.webp" width="1180" height="380" alt="Three worktrees. One has a warning: 1 unpushed commit, kept on its branch.">
+  </article>
+  <article class="tile tall">
+    <h3>One copy is plenty.</h3>
+    <p>Duplicates compares what’s inside files, not just their names. One copy of each always stays.</p>
+    <img loading="lazy" src="img/dups.webp" width="1160" height="940" alt="Duplicates, with the extra copies of a video selected">
+  </article>
+  <article class="tile tall ask">
+    <h3>Ask Claude about it.</h3>
+    <p>Connect Headroom to Claude Code and ask what’s filling your disk. Claude can read the scans. It can’t delete anything through Headroom.</p>
+    <div class="chat"><p class="me">What’s using the most space?</p><p class="it">Build output. <b>orbit-api/target</b> is 19.1 GB, and three old worktrees hold another 11.6 GB. Headroom marks the build folders as safe to delete.</p><p class="me">Anything I should be careful with?</p><p class="it"><b>agent-billing</b> has a commit you haven’t pushed. Its branch stays if you remove the worktree.</p></div>
+    <p class="small">Example conversation.</p>
+  </article>
+</section>
+
+<section class="safe" id="safe">
+  <div class="text">
+    <h2>Careful by design.</h2>
+    <p class="lead">A cleaner is only useful if you can trust it. So Headroom is strict about what it will touch.</p>
+  </div>
+  <dl>
+    <div><dt>Safe means it comes back.</dt><dd>Only things your tools can rebuild or download again are selected for you. Simulators, AI models and worktrees wait under Review First.</dd></div>
+    <div><dt>In use means hands off.</dt><dd>Headroom checks for running programs and recent changes when it scans, and again right before it deletes.</dd></div>
+    <div><dt>Your files go to the Trash.</dt><dd>Large files, duplicates and apps are only ever moved to the Trash. Put Back returns them until you empty it.</dd></div>
+    <div><dt>Nothing leaves your Mac.</dt><dd>No account, no analytics, no ads. The app has no code for sending anything over the internet.</dd></div>
+    <div><dt>Automatic, if you ask.</dt><dd>It can clean daily, weekly or when space runs low, and only what’s safe. It’s off until you turn it on.</dd></div>
+    <div><dt>Some folders are yours alone.</dt><dd>Add a folder to Never Touch and Headroom leaves it, and everything in it, alone.</dd></div>
+  </dl>
+  <p class="text note">Clean Up deletes for good, because moving gigabytes to the Trash wouldn’t free any space. You see the full list first.</p>
+</section>
+
+<section class="knows" aria-labelledby="knows">
+  <div class="text"><h2 id="knows">It knows your tools.</h2></div>
+  <ul>
+    <li><b>Apple</b>Xcode derived data, device support, SwiftUI previews, simulators, CocoaPods</li>
+    <li><b>Rust</b>target folders, Cargo registry</li>
+    <li><b>Web</b>node_modules, npm, pnpm, Yarn, Bun, Deno, Playwright</li>
+    <li><b>Python</b>virtual environments, uv, Poetry, Conda</li>
+    <li><b>Android</b>Gradle, emulators, Android Studio, build folders</li>
+    <li><b>AI</b>Ollama, Hugging Face, Whisper and LM Studio models, Claude Code worktrees</li>
+    <li><b>Containers</b>Docker images and build cache, Colima</li>
+    <li><b>And the rest</b>Homebrew, Go, Maven, JetBrains, Terraform, logs, old temporary files</li>
+  </ul>
+</section>
+
+<section class="story" aria-labelledby="story">
+  <div class="text">
+    <h2 id="story">Why I made it</h2>
+    <p>For years I built software without thinking about disk space. Then I started building with AI, and my Mac was full all the time.</p>
+    <p>Part of it is the pace. Several agents work at once, each in its own copy of a project. Part of it is the tools. I moved from Ruby on Rails to Rust, and Rust writes gigabytes of build files that Ruby never needed.</p>
+    <p>Every time the disk filled up, I had to ask Claude to go looking for what could be deleted. It was the same conversation again and again. Headroom replaces it: I open it, see what’s taking the space, and get back to work.</p>
+    <p class="by">Adam, who makes Headroom</p>
+  </div>
+</section>
+
+<section class="questions" id="questions">
+  <div class="text">
+    <h2>Questions</h2>
+    <details><summary>Is it really free?</summary><p>Yes. There is no trial, no subscription and no paid version.</p></details>
+    <details><summary>Will it delete my code?</summary><p>Clean Up is built around files your tools can make or download again. It leaves files tracked by git alone. Removing a worktree deletes that checkout, so Headroom never selects one for you, shows what would be lost, and keeps its branch.</p></details>
+    <details><summary>Why does AI coding use so much disk space?</summary><p>Agents often work side by side, each in its own checkout of your project. Each checkout gets its own build folder and its own dependencies. Three agents on one project can mean three more copies of everything.</p></details>
+    <details><summary>Is it safe to delete Rust’s target folder?</summary><p>Yes. Cargo makes it again the next time you build. That first build takes longer, because everything is compiled from the start.</p></details>
+    <details><summary>Does it need Full Disk Access?</summary><p>No. Without it, Headroom skips other apps’ private folders, so some sizes are too small. You can allow it in System Settings if you want those counted.</p></details>
+    <details><summary>Does it work on any Mac?</summary><p>It needs macOS 14 or later. It is built for both Apple silicon and Intel.</p></details>
+    <details><summary>How do I remove it?</summary><p>Quit Headroom and drag it from Applications to the Trash.</p></details>
+  </div>
+</section>
+
+<section class="get" id="get">
+  <img class="icon" src="img/icon.webp" width="112" height="112" alt="">
+  <h2>Get your space back.</h2>
+  <p><a class="button" data-get href="#get">Download for Mac</a></p>
+  <p class="small">Version 1.1. Free. macOS 14 or later. Open the download, then drag Headroom to Applications.</p>
+</section>
+</main>
+
+<footer><div class="wide">
+  <p>Headroom is made by AKDARRAH LLC, Carmel, Indiana. Questions: <a href="mailto:adam@akdarrah.com">adam@akdarrah.com</a></p>
+  <p><a href="privacy.html">Privacy</a></p>
+  <p>The screenshots show demo projects. Mac, macOS and Xcode are trademarks of Apple Inc. Claude is a trademark of Anthropic. Headroom is not affiliated with either company.</p>
+</div></footer>
+<script src="page.js"></script>
+</body>
+</html>
