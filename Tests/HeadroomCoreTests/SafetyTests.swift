@@ -332,6 +332,47 @@ final class SafetyTests: XCTestCase {
 
 func XCTUnwrapAsync<T>(_ value: T?) async throws -> T { try XCTUnwrap(value) }
 
+/// What the newer rules offer, and what they must leave out.
+final class MoreRulesTests: XCTestCase {
+    let base = SafetyTests()
+    override func setUpWithError() throws { try base.setUpWithError() }
+    override func tearDown() { base.tearDown() }
+
+    func testOldLanguageVersionsKeepNewestDefaultAndAskedFor() async throws {
+        for v in ["v18.1.0", "v20.2.0", "v22.3.0", "v24.0.0"] { try base.write(".nvm/versions/node/\(v)/bin/node") }
+        try base.write(".nvm/alias/default", "20\n"); try base.write("Developer/shop/.nvmrc", "v22\n")
+        for v in ["3.1.0", "3.2.0", "3.3.0"] { try base.write(".rbenv/versions/\(v)/bin/ruby") }
+        try base.write("Developer/mono/api/.tool-versions", "ruby 3.1.0\n")
+        for t in ["nightly-aarch64-apple-darwin", "stable-aarch64-apple-darwin", "1.70-aarch64-apple-darwin"] { try base.write(".rustup/toolchains/\(t)/bin/rustc") }
+        try base.write(".rustup/settings.toml", "default_toolchain = \"nightly-aarch64-apple-darwin\"")
+        for dir in [".nvm", ".rbenv", ".rustup"] { base.age(dir) }
+        let items = await base.scan(base.scanner())
+        XCTAssertEqual(Set(items.map(\.title)), ["Node.js 18.1.0", "Ruby 3.2.0", "Rust 1.70-aarch64-apple-darwin"])
+        XCTAssertTrue(items.allSatisfy { $0.tier == .review && !$0.preselected && !$0.unattended })
+    }
+
+    func testArchivesBackupsAndCachesLandInTheRightTier() async throws {
+        try base.write("Library/Developer/Xcode/Archives/2026-01-01/App 1.xcarchive/Info.plist"); try base.write("Library/Application Support/MobileSync/Backup/abc/Manifest.db")
+        try base.write(".m2/repository/a/b.jar"); try base.write(".m2/settings.xml"); try base.write(".nuget/packages/a/b"); try base.write(".ivy2/cache/x"); try base.write(".ivy2/.credentials")
+        try base.write("Developer/web/package.json"); try base.write("Developer/web/.svelte-kit/out"); try base.write("Developer/ex/_build/out")
+        for dir in ["Library", ".m2", ".nuget", ".ivy2", "Developer"] { base.age(dir) }
+        let items = await base.scan(base.scanner()), tiers = Dictionary(uniqueKeysWithValues: items.map { ($0.title, $0.tier) })
+        XCTAssertEqual(tiers, ["Archive: App 1": .review, "abc": .review, "Maven packages": .review, "Ivy cache": .review, "NuGet packages": .safe, "web/.svelte-kit": .safe])
+        _ = await base.scanner().clean(items) { _ in }
+        XCTAssertTrue(base.there(".m2/settings.xml") && base.there(".ivy2/.credentials") && base.there("Developer/ex/_build/out"))
+        XCTAssertFalse(base.there(".m2/repository/a") || base.there("Developer/web/.svelte-kit"))
+    }
+
+    func testReadsDockersSizes() {
+        let text = """
+        {"Active":"2","Reclaimable":"22.57kB (0%)","Size":"426.5MB","TotalCount":"3","Type":"Images"}
+        {"Active":"0","Reclaimable":"1.5GB","Size":"1.5GB","TotalCount":"9","Type":"Build Cache"}
+        {"Reclaimable":"?","Type":"Containers"}
+        """
+        XCTAssertEqual(Machines.dockerUsage(text), ["Images": 22570, "Build Cache": 1_500_000_000])
+    }
+}
+
 /// Automatic cleaning, the Never Touch list, goals and history.
 final class AutomaticTests: XCTestCase {
     let base = SafetyTests()

@@ -1,20 +1,14 @@
 import Foundation
 import HeadroomCore
 
-// Read-only: prints what Headroom would offer to clear.
-final class Results: @unchecked Sendable {
-    private let lock = NSLock(); private var items: [Item] = []
-    func add(_ i: Item) { lock.withLock { items.append(i) } }
-    var sorted: [Item] { lock.withLock { items.sorted { $0.size > $1.size } } }
-}
+// Read-only: prints what Headroom would offer to clear, or answers Claude over MCP.
 let results = Results()
 // Inside the app bundle the app's settings are already the standard ones.
 let app = "com.akdarrah.headroom"
 let defaults = Bundle.main.bundleIdentifier == app ? UserDefaults.standard : UserDefaults(suiteName: app)
 let sweeper = Sweeper(projectFolders: defaults?.stringArray(forKey: "projectFolders") ?? [], neverTouch: { UserDefaults(suiteName: app)?.stringArray(forKey: "neverTouch") ?? UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] })
-func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+if CommandLine.arguments.dropFirst().first == "mcp" { await MCP(sweeper: sweeper).serve(); exit(0) }
 if CommandLine.arguments.contains("--apps") {
-    final class Apps: @unchecked Sendable { let lock = NSLock(); var all: [AppFiles] = []; func add(_ a: AppFiles) { lock.withLock { all.append(a) } } }
     let apps = Apps()
     await sweeper.apps { apps.add($0) }
     func show(_ title: String, _ list: [AppFiles]) {

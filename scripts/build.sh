@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 if ! xcodebuild -version >/dev/null 2>&1; then
   export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
-VERSION=1.0.0
+VERSION=1.1.0
 APP=dist/Headroom.app
 # A test copy with its own ID has its own settings, so it can't switch anything on in the real app.
 ID="${HEADROOM_ID:-com.akdarrah.headroom}"

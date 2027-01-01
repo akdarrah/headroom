@@ -44,7 +44,7 @@ public struct Sweeper: Sendable {
     public func scan(found: @escaping @Sendable (Item) -> Void) async {
         let busy = snapshot?() ?? Busy.snapshot(home: home)
         await withTaskGroup(of: [Item].self) { sources in
-            sources.addTask { Rules.fixed(home: home) }
+            sources.addTask { Rules.fixed(home: home, projects: projectFolders) }
             for folder in projectFolders {
                 for project in children(folder) where isRealFolder(project) {
                     sources.addTask { Rules.project(project, in: folder) }
@@ -112,7 +112,7 @@ public struct Sweeper: Sendable {
         var item = original
         item.units = []; item.size = 0; item.lastUsed = nil; item.blocked = nil; item.warning = nil; item.preselected = false
         switch item.action {
-        case .simulator, .runtime, .colima: return Machines.measure(item, busy: busy, now: now())
+        case .simulator, .runtime, .colima, .docker: return Machines.measure(item, busy: busy, now: now())
         case .remove, .worktree: break
         }
 
@@ -282,6 +282,10 @@ public struct Sweeper: Sendable {
             return result(git(["--git-dir=" + gitDir, "worktree", "remove", path]))
         case .simulator(let udid): return result(run("xcrun", ["simctl", "delete", udid], timeout: 300))
         case .runtime(let id): return result(run("xcrun", ["simctl", "runtime", "delete", id], timeout: 300))
+        case .docker(let kind):
+            // Another Docker could have been chosen since the check.
+            guard Machines.dockerIsLocal() else { return Outcome(item: item, removed: 0, problem: "Docker points at another computer") }
+            return result(run("docker", [kind, "prune", "--all", "--force"], timeout: 600))
         case .colima: return result(run("colima", ["delete", "--data", "--force"], timeout: 300))
         case .remove:
             var removed: Int64 = 0, problem: String?

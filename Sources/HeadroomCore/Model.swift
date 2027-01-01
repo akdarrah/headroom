@@ -6,7 +6,7 @@ public enum Tool: String, Codable, CaseIterable, Sendable {
     case rust = "Rust", node = "Node.js", xcode = "Xcode", simulators = "Simulators", android = "Android"
     case python = "Python", containers = "Containers", worktrees = "Git Worktrees", claude = "Claude Code"
     case models = "AI Models", browsers = "Browsers", apps = "App Caches", logs = "Logs", temp = "Temporary Files"
-    case other = "Other Tools", files = "Your Files"
+    case other = "Other Tools", files = "Your Files", backups = "Device Backups"
 }
 
 public enum Action: Codable, Sendable, Equatable {
@@ -15,6 +15,8 @@ public enum Action: Codable, Sendable, Equatable {
     case simulator(udid: String)
     case runtime(id: String)
     case colima
+    /// Docker's own prune command, for "builder" or "image".
+    case docker(String)
 }
 
 public struct Unit: Codable, Sendable, Equatable {

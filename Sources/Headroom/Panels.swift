@@ -92,6 +92,7 @@ struct SettingsView: View {
     @AppStorage("automatic") private var automatic = Schedule.never.rawValue
     @State private var folders = UserDefaults.standard.stringArray(forKey: "projectFolders") ?? []
     @State private var choosingNeverTouch = false
+    @State private var copied = false
     @State private var problem: String?
     @State private var choosing = false
 
@@ -152,6 +153,17 @@ struct SettingsView: View {
                 Button("Add Folder…") { choosing = true }
             } header: { Text("Project Folders") } footer: {
                 Text("Headroom already looks in common places such as ~/Developer, ~/Projects and ~/Code.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                LabeledContent("Ask Claude about your disk") {
+                    Button(copied ? "Copied" : "Copy Command") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("claude mcp add --scope user headroom -- '\(Bundle.main.bundlePath)/Contents/MacOS/headroomctl' mcp", forType: .string)
+                        copied = true
+                    }
+                }
+            } footer: {
+                Text("Paste it into Terminal to let Claude Code read Headroom’s scans. It can look, but it can’t delete anything through Headroom.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped).frame(width: 440).fixedSize(horizontal: false, vertical: true)

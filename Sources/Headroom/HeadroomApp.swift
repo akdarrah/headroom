@@ -108,6 +108,7 @@ extension Tool {
         case .temp: "clock.fill"
         case .other: "terminal.fill"
         case .files: "doc.fill"
+        case .backups: "ipad.and.iphone"
         }
     }
     var color: Color {
@@ -120,7 +121,7 @@ extension Tool {
         case .worktrees: .purple
         case .models: .pink
         case .apps: .indigo
-        case .logs, .temp, .other, .files: .gray
+        case .logs, .temp, .other, .files, .backups: .gray
         }
     }
 }

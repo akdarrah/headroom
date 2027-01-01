@@ -49,6 +49,20 @@ public struct Node: Identifiable, Sendable, Equatable {
 /// To the nanosecond as far as a Date can hold it, so an edit in the same second still shows.
 func date(_ t: timespec) -> Date { Date(timeIntervalSince1970: TimeInterval(t.tv_sec) + TimeInterval(t.tv_nsec) / 1e9) }
 
+/// What a large file is, from its name.
+public enum Kind: String, CaseIterable, Sendable {
+    case all = "All Files", installers = "Installers", archives = "Archives", videos = "Videos"
+    private var endings: Set<String> {
+        switch self {
+        case .all: []
+        case .installers: ["dmg", "pkg", "iso", "xip", "ipsw", "mpkg"]
+        case .archives: ["zip", "tar", "gz", "tgz", "xz", "bz2", "7z", "rar", "zst"]
+        case .videos: ["mov", "mp4", "m4v", "mkv", "avi", "webm", "h264", "mxf"]
+        }
+    }
+    public func matches(_ node: Node) -> Bool { self == .all || endings.contains((node.path as NSString).pathExtension.lowercased()) }
+}
+
 private final class Links: @unchecked Sendable {
     private let lock = NSLock(); private var seen = Set<UInt64>()
     func first(_ inode: UInt64) -> Bool { lock.withLock { seen.insert(inode).inserted } }

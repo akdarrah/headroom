@@ -97,7 +97,7 @@ func run(_ tool: String, _ arguments: [String], timeout: TimeInterval = 60) -> O
     env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     env["LC_ALL"] = "en_US.UTF-8"
     env["GIT_OPTIONAL_LOCKS"] = "0"
-    for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] { env[key] = nil }
+    for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "DOCKER_HOST", "DOCKER_CONTEXT"] { env[key] = nil }
     if tool == "xcrun", let xcode = xcodeDeveloperDir { env["DEVELOPER_DIR"] = xcode }
     process.environment = env
     process.standardInput = FileHandle.nullDevice
