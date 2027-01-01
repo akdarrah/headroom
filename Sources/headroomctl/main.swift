@@ -13,13 +13,28 @@ let app = "com.akdarrah.headroom"
 let defaults = Bundle.main.bundleIdentifier == app ? UserDefaults.standard : UserDefaults(suiteName: app)
 let sweeper = Sweeper(projectFolders: defaults?.stringArray(forKey: "projectFolders") ?? [], neverTouch: { UserDefaults(suiteName: app)?.stringArray(forKey: "neverTouch") ?? UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] })
 func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+if CommandLine.arguments.contains("--apps") {
+    final class Apps: @unchecked Sendable { let lock = NSLock(); var all: [AppFiles] = []; func add(_ a: AppFiles) { lock.withLock { all.append(a) } } }
+    let apps = Apps()
+    await sweeper.apps { apps.add($0) }
+    func show(_ title: String, _ list: [AppFiles]) {
+        print(title)
+        for app in list.sorted(by: { $0.size > $1.size }) { print("\(size(app.size))\t\(app.name)"); for file in app.files.dropFirst(app.path == nil ? 0 : 1) { print("\t\(size(file.size))\t\(file.path)") } }
+    }
+    show("Installed:", apps.all)
+    show("\nLeft behind by apps that are gone:", await sweeper.leftovers())
+    exit(0)
+}
+if CommandLine.arguments.contains("--duplicates") {
+    for copies in await sweeper.duplicates(in: await sweeper.map()).prefix(40) { print("\(size(copies.extra))"); for file in copies.files { print("\t\(file.path)") } }
+    exit(0)
+}
 if CommandLine.arguments.contains("--map") {
     let map = await sweeper.map()
     func show(_ node: Node, _ depth: Int) {
         print(String(repeating: "  ", count: depth) + "\(size(node.size))\t\(node.name)")
         if depth < 2 { for child in node.children.prefix(8) { show(child, depth + 1) } }
     }
-    if let i = CommandLine.arguments.firstIndex(of: "--at"), let n = map.find(CommandLine.arguments[i + 1]) { show(n, 0); exit(0) }
     show(map, 0)
     print("\nLarge files:")
     for file in map.largeFiles(atLeast: 50_000_000, in: sweeper).sorted(by: { $0.size > $1.size }).prefix(40) { print("\(size(file.size))\t\(file.path)") }

@@ -42,6 +42,12 @@ public struct History: Sendable {
         public var problem: String?
         /// Where it is in the Trash. Nothing is freed until the Trash is emptied.
         public var trashed: String?
+        /// Tells it apart from something else that later gets the same name in the Trash.
+        var inode: UInt64?
+        public var canPutBack: Bool {
+            var st = stat()
+            return trashed.map { lstat($0, &st) == 0 && st.st_ino == inode } ?? false
+        }
         /// What the item was made of, up to 200 paths.
         public var paths: [String]?
     }
@@ -54,6 +60,7 @@ public struct History: Sendable {
     }
 
     let file: String
+    private static let lock = NSLock() // cleaning and moving to the Trash can happen at once
     public init(home: String) { file = home + "/Library/Application Support/Headroom/history.jsonl" }
 
     /// Newest first.
@@ -67,6 +74,7 @@ public struct History: Sendable {
         guard let json = try? JSONEncoder().encode(entry) else { return }
         let line = [0x0A] + json + [0x0A] // starts a new line in case the last one was cut short
         try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        Self.lock.lock(); defer { Self.lock.unlock() }
         let fd = open(file, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return }
         try? FileHandle(fileDescriptor: fd, closeOnDealloc: true).write(contentsOf: line)
@@ -74,6 +82,7 @@ public struct History: Sendable {
 
     /// Keeps the file small: past the limit, drops the older half.
     func trim(over limit: Int = 4_000_000) {
+        Self.lock.lock(); defer { Self.lock.unlock() }
         guard let size = (try? FileManager.default.attributesOfItem(atPath: file))?[.size] as? Int, size > limit else { return }
         let all = lines()
         guard !all.isEmpty else { return } // couldn't be read

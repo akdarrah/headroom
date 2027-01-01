@@ -24,10 +24,12 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(less.size, root.size - 131_072); XCTAssertNil(less.find(home + "/Movies/deep"))
     }
 
-    func testWhatMayNeverBeTrashed() {
+    func testWhatMayNeverBeTrashed() throws {
+        for path in ["HEAD", "objects/pack/p", "refs/x"] { try base.write("Developer/bare.git/" + path) }
         let s = Sweeper(home: home, neverTouch: { [home] in [home + "/Movies/keep"] }, system: false)
         for path in ["", "/Library", "/Library/Application Support/x", "/.ssh", "/.ssh/id", "/Documents", "/Desktop", "/Movies", "/Applications",
-                     "/Developer/app/.git", "/Developer/app/.git/objects/a", "/Movies/keep", "/Movies/keep/a", "/Pictures/P.photoslibrary/originals/1.heic", "/Documents/../.ssh/id"] {
+                     "/Developer/app/.git", "/Developer/app/.git/objects/a", "/Movies/keep", "/Movies/keep/a", "/Pictures/P.photoslibrary/originals/1.heic", "/Documents/../.ssh/id",
+                     "/Documents/.vault/x", "/Developer/bare.git/objects/pack/p"] {
             XCTAssertNotNil(s.whyKeep(home + path), path)
         }
         for path in ["/System/x", "/Applications/Safari.app", "/", home + "x/file"] { XCTAssertNotNil(s.whyKeep(path), path) }
@@ -74,5 +76,21 @@ final class FilesTests: XCTestCase {
         try FileManager.default.createSymbolicLink(atPath: home + "/Movies/trip", withDestinationPath: home + "/Documents/real")
         let done = await base.scanner().trash([node])
         XCTAssertEqual(done[0].problem, "Moved since the scan"); XCTAssertTrue(base.there("Documents/real/a.mov"))
+    }
+
+    func testPutBackNeverReturnsSomethingElse() async throws {
+        let a = try big("Movies/a.mov"), root = await map(), s = base.scanner()
+        let done = await s.trash([try XCTUnwrap(root.find(a))])
+        let bin = try XCTUnwrap(done[0].trashed)
+        try FileManager.default.moveItem(atPath: bin, toPath: bin + ".elsewhere"); try Data("other".utf8).write(to: URL(fileURLWithPath: bin))
+        XCTAssertFalse(s.history.runs()[0].entries[0].canPutBack); XCTAssertNotNil(s.putBack(done[0])); XCTAssertFalse(base.there("Movies/a.mov"))
+    }
+
+    func testFolderWithNewWorkStays() async throws {
+        try big("Movies/trip/deep/a.mov"); base.age("Movies")
+        let root = await map(), node = try XCTUnwrap(root.find(home + "/Movies/trip"))
+        try big("Movies/trip/deep/new.mov")
+        let done = await base.scanner().trash([node])
+        XCTAssertEqual(done[0].problem, "Changed since the scan"); XCTAssertTrue(base.there("Movies/trip/deep/new.mov"))
     }
 }

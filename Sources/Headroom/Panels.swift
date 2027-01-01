@@ -66,6 +66,8 @@ struct HistoryView: View {
         .onAppear { runs = store.history }
         .onChange(of: store.phase) { if store.phase == .ready { runs = store.history } }
         .onChange(of: files.results) { runs = store.history }
+        .onChange(of: files.phase) { runs = store.history }
+        .alert("That didn’t work", isPresented: Binding { files.problem != nil } set: { if !$0 { files.dismiss() } }) {} message: { Text(files.problem ?? "") }
     }
 
     private func row(_ entry: History.Entry) -> some View {
@@ -75,7 +77,7 @@ struct HistoryView: View {
                 Text(entry.problem ?? entry.tool.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            if files.canPutBack(entry) { Button("Put Back") { files.putBack([entry]) }.controlSize(.small) }
+            if entry.canPutBack { Button("Put Back") { files.putBack([entry]) }.controlSize(.small) }
             Text(entry.problem != nil && entry.removed == 0 ? "Skipped" : entry.removed.size).monospacedDigit().foregroundStyle(.secondary)
         }
         .help(entry.location)

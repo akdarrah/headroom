@@ -2,7 +2,7 @@ import AppKit
 import HeadroomCore
 import SwiftUI
 
-/// The disk map, and moving the user's own files to the Trash.
+/// The disk map, large files, duplicates and apps: everything that goes to the Trash.
 @MainActor @Observable
 final class FilesStore {
     enum Phase: Equatable { case ready, scanning(Int), moving(String) }
@@ -10,11 +10,16 @@ final class FilesStore {
     private(set) var phase = Phase.ready
     private(set) var map: Node?
     private(set) var large: [Node] = []
+    private(set) var copies: [Copies]?
+    private(set) var apps: [AppFiles]?
+    private(set) var leftovers: [AppFiles] = []
     private(set) var results: [History.Entry] = []
     private(set) var problem: String?
+    /// Paths on the file pages, app IDs on the Apps page. Each page starts with nothing picked.
     var picked: Set<String> = []
     /// The folder the map is showing.
     var here = ""
+    private var scanAgain = false
     private let sweeper: () -> Sweeper
 
     init(sweeper: @escaping () -> Sweeper = Sweeper.configured) { self.sweeper = sweeper }
@@ -29,16 +34,49 @@ final class FilesStore {
     func whyKeep(_ node: Node) -> String? { sweeper().whyKeep(node.path) }
 
     func scan() {
+        guard phase == .ready else { scanAgain = true; return }
+        begin()
+        Task { await measure(); finish() }
+    }
+
+    func findDuplicates() {
         guard phase == .ready else { return }
-        phase = .scanning(0)
-        picked = []; results = []
+        begin(); copies = nil
         Task {
+            if map == nil { await measure() }
             let sweeper = self.sweeper()
-            let new = await sweeper.map { n in Task { @MainActor in self.report(n) } }
-            await show(new)
-            if map?.find(here) == nil { here = new.path }
-            phase = .ready
+            if let map { copies = await Task.detached { await sweeper.duplicates(in: map) }.value }
+            finish()
         }
+    }
+
+    func findApps() {
+        guard phase == .ready else { return }
+        begin()
+        Task { await listApps(); finish() }
+    }
+
+    private func begin() { phase = .scanning(0); picked = []; results = [] }
+    private func finish() {
+        phase = .ready
+        if scanAgain { scanAgain = false; scan() }
+    }
+
+    private func measure() async {
+        let sweeper = self.sweeper()
+        let new = await sweeper.map { n in Task { @MainActor in self.report(n) } }
+        await show(new)
+        if map?.find(here) == nil { here = new.path }
+    }
+
+    private func listApps() async {
+        let sweeper = self.sweeper()
+        let (stream, feed) = AsyncStream.makeStream(of: AppFiles.self)
+        Task.detached { await sweeper.apps { feed.yield($0) }; feed.finish() }
+        var found: [AppFiles] = []
+        for await app in stream { found.append(app) }
+        leftovers = await Task.detached { await sweeper.leftovers() }.value
+        apps = found.sorted { $0.size > $1.size }
     }
 
     private func report(_ n: Int) { if case .scanning = phase { phase = .scanning(n) } }
@@ -49,32 +87,60 @@ final class FilesStore {
         map = new
     }
 
+    var chosenApps: [AppFiles] { ((apps ?? []) + leftovers).filter { picked.contains($0.id) } }
+
+    func uninstall(withFiles: Bool) {
+        let chosen = chosenApps.map { app in
+            var app = app
+            if !withFiles, let path = app.path { app.files.removeAll { $0.path != path } }
+            return app
+        }
+        guard phase == .ready, !chosen.isEmpty else { return }
+        phase = .moving("")
+        results = []
+        Task {
+            let sweeper = self.sweeper()
+            let done = await Task.detached {
+                await sweeper.uninstall(chosen) { name in Task { @MainActor in if case .moving = self.phase { self.phase = .moving(name) } } }
+            }.value
+            await listApps()
+            picked = []; results = done; finish()
+        }
+    }
+
     func moveToTrash() {
-        let nodes = chosen
+        let nodes = chosen, copies = copies ?? []
         guard phase == .ready, !nodes.isEmpty else { return }
         phase = .moving("")
         results = []
         Task {
             let sweeper = self.sweeper()
             let done = await Task.detached {
-                await sweeper.trash(nodes) { name in Task { @MainActor in if case .moving = self.phase { self.phase = .moving(name) } } }
+                await sweeper.trash(nodes, copies: copies) { name in Task { @MainActor in if case .moving = self.phase { self.phase = .moving(name) } } }
             }.value
             if let map { await show(map.removing(Set(done.filter { $0.problem == nil }.map(\.location)))) }
+            let gone = Set(done.filter { $0.problem == nil }.map(\.location))
+            self.copies = self.copies?.compactMap { group in
+                var group = group
+                group.files.removeAll { file in gone.contains { file.path == $0 || file.path.hasPrefix($0 + "/") } }
+                return group.files.count > 1 ? group : nil
+            }
             picked = []
             results = done
             while map?.find(here) == nil, here.count > 1 { here = (here as NSString).deletingLastPathComponent }
-            phase = .ready
+            finish()
         }
     }
-
-    func canPutBack(_ entry: History.Entry) -> Bool { entry.trashed.map { FileManager.default.fileExists(atPath: $0) } ?? false }
 
     func putBack(_ entries: [History.Entry]) {
         let sweeper = self.sweeper()
         let failed = entries.compactMap { entry in sweeper.putBack(entry).map { "\(entry.title): \($0)" } }
         problem = failed.isEmpty ? nil : failed.joined(separator: "\n")
         results = []
-        if map != nil, failed.count < entries.count { scan() } // what came back belongs on the map again
+        guard failed.count < entries.count else { return }
+        // What came back belongs in the lists again.
+        let hadApps = apps != nil
+        if map != nil { copies = nil; scan() } else if hadApps { findApps() }
     }
     func dismiss() { results = []; problem = nil }
 }
