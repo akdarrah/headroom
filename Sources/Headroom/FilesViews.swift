@@ -6,10 +6,16 @@ struct Picks {
     var size: Int64, lines: [String], paths: [String]
 }
 
+/// A path with the home folder as ~, also for the test home in HEADROOM_HOME.
+private func shown(_ path: String) -> String {
+    guard let home = ProcessInfo.processInfo.environment["HEADROOM_HOME"], path.hasPrefix(home + "/") else { return (path as NSString).abbreviatingWithTildeInPath }
+    return "~" + path.dropFirst(home.count)
+}
+
 extension FilesStore {
     var filePicks: Picks {
         let chosen = chosen.sorted { $0.size > $1.size }
-        return Picks(size: chosenSize, lines: chosen.map { ($0.path as NSString).abbreviatingWithTildeInPath }, paths: chosen.map(\.path))
+        return Picks(size: chosenSize, lines: chosen.map { shown($0.path) }, paths: chosen.map(\.path))
     }
 }
 
@@ -163,7 +169,7 @@ struct LargeFilesView: View {
                 if sorted.isEmpty {
                     ContentUnavailableView("No Large Files", systemImage: "doc", description: Text(kind == .all ? "Nothing of yours is over 50 MB." : "None of these are over 50 MB."))
                 } else {
-                    List(sorted) { NodeRow(node: $0, subtitle: (($0.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath) }.listStyle(.inset)
+                    List(sorted) { NodeRow(node: $0, subtitle: shown(($0.path as NSString).deletingLastPathComponent)) }.listStyle(.inset)
                 }
             }
         }
@@ -190,7 +196,7 @@ struct DuplicatesView: View {
                     .padding(.horizontal, 16).padding(.vertical, 9)
                     List(copies) { group in
                         Section {
-                            ForEach(group.files) { NodeRow(node: $0, subtitle: (($0.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath) }
+                            ForEach(group.files) { NodeRow(node: $0, subtitle: shown(($0.path as NSString).deletingLastPathComponent)) }
                         } header: {
                             HStack { Text("\(group.files.count) copies"); Spacer(); Text("\(group.extra.size) extra").monospacedDigit() }
                         }
@@ -243,7 +249,7 @@ private struct AppRow: View {
         DisclosureGroup {
             ForEach(app.files) { file in
                 HStack {
-                    Text((file.path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
+                    Text(shown(file.path)).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     Text(withFiles || file.path == app.path ? file.size.size : "Kept").monospacedDigit()
                 }
