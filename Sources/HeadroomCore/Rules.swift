@@ -192,7 +192,7 @@ enum Rules {
             }
         }
         let one = inside(projects), two = inside(one), three = inside(two)
-        let worktrees = (one + two).flatMap { children($0 + "/.claude/worktrees") }.filter(isRealFolder)
+        let worktrees = (one + two + three).flatMap { children($0 + "/.claude/worktrees") }.filter(isRealFolder)
         let dirs = [h] + projects + one + two + three + worktrees
         let nodeFiles = dirs.flatMap { [$0 + "/.nvmrc", $0 + "/.node-version"] }.compactMap(text) + [h + "/.nvm/alias/default"].compactMap(text)
         let files = [".ruby-version", ".python-version", ".tool-versions", "mise.toml", ".mise.toml", "rust-toolchain", "rust-toolchain.toml", ".venv/pyvenv.cfg", "venv/pyvenv.cfg"]
