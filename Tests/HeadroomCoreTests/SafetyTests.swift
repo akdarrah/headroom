@@ -331,3 +331,106 @@ final class SafetyTests: XCTestCase {
 }
 
 func XCTUnwrapAsync<T>(_ value: T?) async throws -> T { try XCTUnwrap(value) }
+
+/// Automatic cleaning, the Never Touch list, goals and history.
+final class AutomaticTests: XCTestCase {
+    let base = SafetyTests()
+    override func setUpWithError() throws { try base.setUpWithError() }
+    override func tearDown() { base.tearDown() }
+
+    func testUnattendedLeavesReviewWarnedAndBlockedAlone() async throws {
+        try base.worktree(); try base.write(".cache/whisper/m"); try base.write(".npm/_npx/1/a"); try base.write(".Trash/mine.txt")
+        for path in ["Developer/app/target", "Developer/tree", ".npm", ".cache", ".Trash"] { base.age(path) }
+        let items = await base.scan(base.scanner())
+        XCTAssertEqual(Set(items.filter(\.unattended).map(\.tool)), [.rust, .node])
+        XCTAssertTrue(items.contains { $0.title == "Trash" && !$0.unattended })
+        var warned = try XCTUnwrap(items.first(where: \.unattended)); warned.warning = "x"
+        XCTAssertFalse(warned.unattended)
+        let blind = await base.scan(base.scanner(reliable: false))
+        XCTAssertFalse(blind.isEmpty); XCTAssertFalse(blind.contains(where: \.unattended), "no check, no automatic cleaning")
+    }
+
+    func testNeverTouchHoldsAtScanAndAtDeletion() async throws {
+        try base.rustProject(); base.age("Developer/app/target")
+        let before = await base.scan(base.scanner())
+        XCTAssertEqual(before.filter(\.unattended).count, 1)
+        // At, above and inside the build folder, and through a symlink.
+        try FileManager.default.createSymbolicLink(atPath: base.home + "/link", withDestinationPath: base.home + "/Developer/app")
+        for path in ["Developer/app/target", "Developer/app", "Developer/app/target/debug/app", "link", "/"] {
+            let full = path == "/" ? path : base.home + "/" + path
+            var s = Sweeper(home: base.home, neverTouch: { [full] }, system: false)
+            s.smallest = 0; s.snapshot = { Busy(paths: []) }
+            let items = await base.scan(s)
+            XCTAssertEqual(items.map(\.blocked), ["On your Never Touch list"], path)
+            let done = await s.clean(before) { _ in } // chosen before the folder was listed
+            XCTAssertEqual(done.map(\.problem), ["On your Never Touch list"], path)
+            XCTAssertTrue(base.there("Developer/app/target/debug/app"))
+        }
+        let other = Sweeper(home: base.home, neverTouch: { [home = base.home] in [home + "/Developer/ap"] }, system: false)
+        XCTAssertNil(other.protect(before[0]).blocked, "a name that merely starts the same is not listed")
+    }
+
+    func testNeverTouchKeepsOnePartOfAnItem() throws {
+        let s = Sweeper(home: base.home, neverTouch: { [home = base.home] in [home + "/c/a"] }, system: false)
+        var item = Item(.apps, "t", "", .safe, root: base.home + "/c", candidates: [base.home + "/c/a", base.home + "/c/b"])
+        item.units = [Unit(path: base.home + "/c/a", size: 5), Unit(path: base.home + "/c/b", size: 7)]; item.size = 12
+        XCTAssertEqual(s.protect(item).units.map(\.size), [7]); XCTAssertEqual(s.protect(item).size, 7)
+        item.allOrNothing = true
+        XCTAssertNotNil(s.protect(item).blocked)
+    }
+
+    func testNeverTouchKnowsTheTemporaryFolderByEitherName() {
+        for listed in ["/tmp", "/private/tmp", "/private", "/tmp/a"] {
+            for path in ["/tmp/a", "/private/tmp/a"] {
+                let item = Item(.temp, "t", "", .safe, root: "/tmp", candidates: [path])
+                XCTAssertNotNil(Sweeper(home: base.home, neverTouch: { [listed] }, system: false).protect(item).blocked, "\(listed) \(path)")
+            }
+        }
+    }
+
+    func testChangesDuringACleanCountAtOnce() async throws {
+        try base.rustProject("Developer/a"); try base.rustProject("Developer/b"); base.age("Developer/a/target"); base.age("Developer/b/target")
+        final class List: @unchecked Sendable { var paths: [String] = []; var checks = 0 }
+        let list = List(), both = base.home + "/Developer"
+        var s = Sweeper(home: base.home, neverTouch: { list.paths }, system: false)
+        s.smallest = 0; s.snapshot = { Busy(paths: []) }
+        let items = await base.scan(s); XCTAssertEqual(items.count, 2)
+        let stopped = await s.clean(items, wanted: { false }) { _ in }
+        XCTAssertTrue(stopped.isEmpty)
+        let done = await s.clean(items, wanted: { list.checks += 1; if list.checks == 2 { list.paths = [both] }; return true }) { _ in }
+        XCTAssertEqual(done.map(\.problem), [nil, "On your Never Touch list"])
+    }
+
+    func testGoalPicksOldestFirstAndStops() {
+        func item(_ name: String, _ size: Int64, daysAgo: Double) -> Item {
+            var i = Item(.apps, name, "", .safe, root: "/r", candidates: ["/r/" + name])
+            i.units = [Unit(path: "/r/" + name, size: size)]; i.size = size; i.lastUsed = Date(timeIntervalSinceNow: -daysAgo * 86400); return i
+        }
+        let items = [item("new", 50, daysAgo: 1), item("old", 30, daysAgo: 9), item("mid", 30, daysAgo: 5)]
+        XCTAssertEqual(pick(items, freeing: 40).map(\.title), ["old", "mid"])
+        XCTAssertEqual(pick(items, freeing: 30).map(\.title), ["old"])
+        XCTAssertEqual(pick(items, freeing: .max).count, 3)
+    }
+
+    func testSchedule() {
+        let now = Date(), hour = now.addingTimeInterval(-3600), twoDays = now.addingTimeInterval(-2 * 86400)
+        XCTAssertFalse(Schedule.never.isDue(last: nil, isLow: true))
+        XCTAssertFalse(Schedule.low.isDue(last: nil, isLow: false))
+        XCTAssertTrue(Schedule.low.isDue(last: twoDays, isLow: true)); XCTAssertFalse(Schedule.low.isDue(last: hour, isLow: true))
+        XCTAssertTrue(Schedule.daily.isDue(last: twoDays, isLow: false)); XCTAssertFalse(Schedule.weekly.isDue(last: twoDays, isLow: true))
+    }
+
+    func testHistoryRecordsWhatHappenedAndStaysSmall() async throws {
+        try base.rustProject(); base.age("Developer/app/target")
+        let s = base.scanner(), items = await base.scan(s)
+        _ = await s.clean(items, automatic: true) { _ in }
+        _ = await s.clean(items) { _ in } // already gone
+        let runs = s.history.runs()
+        XCTAssertEqual(runs.map(\.automatic), [false, true])
+        XCTAssertEqual(runs.map(\.removed), [0, items[0].size])
+        XCTAssertEqual(runs[1].entries[0].location, base.home + "/Developer/app/target")
+        XCTAssertEqual(runs[1].entries[0].paths, [base.home + "/Developer/app/target"])
+        s.history.trim(over: 10)
+        XCTAssertEqual(s.history.runs().map(\.automatic), [false])
+    }
+}

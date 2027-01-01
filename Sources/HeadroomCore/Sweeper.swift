@@ -3,6 +3,9 @@ import Foundation
 public struct Sweeper: Sendable {
     public let home: String
     let projectFolders: [String]
+    /// Paths the user never wants touched, nor anything above or inside them. Asked each time, so a change counts at once.
+    let neverTouch: @Sendable () -> [String]
+    public var history: History { History(home: home) }
     /// False when pointed at a test home: skip everything that lives outside it.
     let system: Bool
     var now: @Sendable () -> Date = { Date() }
@@ -11,13 +14,14 @@ public struct Sweeper: Sendable {
     static let smallest: Int64 = 10_000_000
     var smallest = Sweeper.smallest
 
-    public init(projectFolders extra: [String] = []) {
+    public init(projectFolders extra: [String] = [], neverTouch: @escaping @Sendable () -> [String] = { [] }) {
         let override = ProcessInfo.processInfo.environment["HEADROOM_HOME"]
-        self.init(home: override ?? NSHomeDirectory(), extra: extra, system: override == nil)
+        self.init(home: override ?? NSHomeDirectory(), extra: extra, neverTouch: neverTouch, system: override == nil)
     }
 
-    init(home: String, extra: [String] = [], system: Bool) {
+    init(home: String, extra: [String] = [], neverTouch: @escaping @Sendable () -> [String] = { [] }, system: Bool) {
         let home = canonical(home) ?? home
+        self.neverTouch = neverTouch
         self.home = home
         self.system = system
         var folders: [String] = []
@@ -82,8 +86,31 @@ public struct Sweeper: Sendable {
             && !(protected + projectFolders).contains { $0 == path || $0.hasPrefix(path + "/") }
     }
 
+    private var listed: [String] { neverTouch().map { comparable(canonical($0) ?? $0) } }
+
+    /// Takes out whatever is on the Never Touch list.
+    public func protect(_ original: Item) -> Item {
+        let list = listed
+        /// On the list, inside something on it, or holding something on it.
+        let listed = { (path: String) in
+            let path = comparable(path)
+            return list.contains { $0.hasPrefix(path) || path.hasPrefix($0) }
+        }
+        guard original.blocked == nil, original.candidates.contains(where: listed) else { return original }
+        var item = original
+        item.units.removeAll { listed($0.path) }
+        if item.units.isEmpty || item.allOrNothing || item.action != .remove {
+            item.units = []; item.blocked = "On your Never Touch list"; item.preselected = false
+        } else {
+            item.size = item.units.reduce(0) { $0 + $1.size }
+        }
+        return item
+    }
+
     /// Works out what may be deleted right now. The scan and the deletion both go through here.
-    func measure(_ original: Item, busy: Busy) -> Item {
+    func measure(_ item: Item, busy: Busy) -> Item { protect(check(item, busy: busy)) }
+
+    private func check(_ original: Item, busy: Busy) -> Item {
         var item = original
         item.units = []; item.size = 0; item.lastUsed = nil; item.blocked = nil; item.warning = nil; item.preselected = false
         switch item.action {
@@ -207,14 +234,24 @@ public struct Sweeper: Sendable {
         public var problem: String?
     }
 
-    /// Checks every item again, then deletes what still passes.
-    public func clean(_ items: [Item], progress: @escaping @Sendable (Item) -> Void) async -> [Outcome] {
+    /// Checks every item again, then deletes what still passes. Stops early once `wanted` says no.
+    public func clean(_ items: [Item], automatic: Bool = false, wanted: @Sendable () async -> Bool = { true },
+                      progress: @escaping @Sendable (Item) -> Void) async -> [Outcome] {
         // Worktrees go first: deleting a build folder inside one would make it look recently changed.
         let isWorktree: (Item) -> Bool = { if case .worktree = $0.action { return true } else { return false } }
         let ordered = items.filter(isWorktree) + items.filter { !isWorktree($0) }
         var busy = snapshot?() ?? Busy.snapshot(home: home), checked = Date()
         var outcomes: [Outcome] = []
+        let history = history, run = Date()
+        history.trim()
+        func finish(_ outcome: Outcome) {
+            outcomes.append(outcome)
+            let item = outcome.item
+            history.add(.init(run: run, automatic: automatic, tool: item.tool, title: item.title, location: item.location, removed: outcome.removed, problem: outcome.problem,
+                              paths: outcome.removed > 0 ? item.units.prefix(200).map(\.path) : nil))
+        }
         for item in ordered {
+            guard await wanted() else { break }
             progress(item)
             // A long clean must notice programs that start partway through.
             if Date().timeIntervalSince(checked) > 5 { busy = snapshot?() ?? Busy.snapshot(home: home); checked = Date() }
@@ -225,13 +262,13 @@ public struct Sweeper: Sendable {
                 fresh.units.removeAll { !shown.contains($0.path) }
                 fresh.size = fresh.units.reduce(0) { $0 + $1.size }
             }
-            if let reason = fresh.blocked { outcomes.append(Outcome(item: item, removed: 0, problem: reason)); continue }
+            if let reason = fresh.blocked { finish(Outcome(item: item, removed: 0, problem: reason)); continue }
             // Already gone, usually along with the worktree it was in.
-            if fresh.units.isEmpty, fresh.action == .remove { outcomes.append(Outcome(item: item, removed: 0)); continue }
+            if fresh.units.isEmpty, fresh.action == .remove { finish(Outcome(item: item, removed: 0)); continue }
             if fresh.warning != item.warning || (item.preselected && !fresh.preselected) {
-                outcomes.append(Outcome(item: item, removed: 0, problem: "Changed since the scan")); continue
+                finish(Outcome(item: item, removed: 0, problem: "Changed since the scan")); continue
             }
-            outcomes.append(remove(fresh))
+            finish(remove(fresh))
         }
         return outcomes
     }

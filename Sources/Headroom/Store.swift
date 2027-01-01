@@ -18,23 +18,37 @@ final class Store {
 
     func select(_ item: Item, _ on: Bool) {
         if on { selected.insert(item.id) } else { selected.remove(item.id) }
-        guard item.preselected else { return }
+        guard item.tier == .safe else { return }
         if on { unchecked.remove(item.id) } else { unchecked.insert(item.id) }
         UserDefaults.standard.set(Array(unchecked), forKey: "unchecked")
     }
 
     private let sweeper: () -> Sweeper
+    /// The delete question is on screen.
+    var confirming = false
+    @ObservationIgnored private var lastActive = Date.distantPast
+    /// Nobody has used Headroom for ten minutes, so an automatic clean can't pull the list from under them.
+    @ObservationIgnored lazy var isUnattended: () -> Bool = { [unowned self] in
+        !NSApp.isActive && Date().timeIntervalSince(lastActive) > 600
+    }
 
     /// Tests pass their own sweeper so they can never reach the real home folder.
     init(sweeper: @escaping () -> Sweeper = {
-        Sweeper(projectFolders: UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [])
+        Sweeper(projectFolders: UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [],
+                neverTouch: { UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] })
     }) {
         self.sweeper = sweeper
         UserDefaults.standard.register(defaults: ["warnBelow": Self.defaultWarning])
         checkSpace()
         // ponytail: polling is enough for a number that only matters when it gets low
         Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkSpace() }
+            MainActor.assumeIsolated {
+                self?.checkSpace()
+                self?.cleanIfDue()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lastActive = Date() }
         }
     }
 
@@ -95,13 +109,71 @@ final class Store {
         let chosen = chosen
         guard phase == .ready, !chosen.isEmpty else { return }
         phase = .cleaning("")
+        Task { await delete(chosen) }
+    }
+
+    private func delete(_ chosen: [Item], automatic: Bool = false, wanted: @escaping @Sendable () async -> Bool = { true }) async {
+        phase = .cleaning("")
         outcomes = []
-        Task {
-            let sweeper = self.sweeper()
-            outcomes = await Task.detached {
-                await sweeper.clean(chosen) { item in Task { @MainActor in self.report(item) } }
-            }.value
-            await rescan()
+        let sweeper = self.sweeper()
+        outcomes = await Task.detached {
+            await sweeper.clean(chosen, automatic: automatic, wanted: wanted) { item in Task { @MainActor in self.report(item) } }
+        }.value
+        await rescan()
+    }
+
+    // MARK: Choosing for a goal
+
+    /// What Headroom would select by itself, without what the user turned off.
+    private var suggested: [Item] { items.filter { $0.preselected && !unchecked.contains($0.id) } }
+    var suggestedSize: Int64 { totalSize(suggested) }
+
+    /// Only this selection changes: what the user turned off for good stays as it was.
+    func select(freeing goal: Int64) { selected = Set(pick(suggested, freeing: goal).map(\.id)) }
+
+    // MARK: Never touch
+
+    private(set) var kept = UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] {
+        didSet { UserDefaults.standard.set(kept, forKey: "neverTouch") }
+    }
+
+    func allow(_ folder: String) { kept.removeAll { $0 == folder }; scan() }
+
+    func neverTouch(_ folder: String) {
+        if !kept.contains(folder) { kept.append(folder) }
+        let sweeper = self.sweeper()
+        items = items.map(sweeper.protect)
+    }
+
+    // MARK: Automatic cleaning
+
+    var history: [History.Run] { sweeper().history.runs() }
+
+    private func cleanIfDue() {
+        Task { await cleanAutomatically() }
+    }
+
+    /// Off unless the user turned it on. Scans first, then deletes only what is safe with nobody watching.
+    func cleanAutomatically() async {
+        let defaults = UserDefaults.standard
+        let schedule = Schedule(rawValue: defaults.string(forKey: "automatic") ?? "") ?? .never
+        let last = defaults.object(forKey: "lastAutomatic") as? Date
+        guard phase == .ready, !confirming, isUnattended(), schedule.isDue(last: last, isLow: isLow) else { return }
+        defaults.set(Date(), forKey: "lastAutomatic") // first, so a crash can't make it run again and again
+        outcomes = []
+        await rescan()
+        // Someone came back, or changed their mind, while it was looking. Try again later.
+        guard !confirming, isUnattended(), defaults.string(forKey: "automatic") == schedule.rawValue else {
+            defaults.set(last, forKey: "lastAutomatic"); return
+        }
+        let chosen = items.filter { $0.unattended && !unchecked.contains($0.id) }
+        guard !chosen.isEmpty else { return }
+        // Stops partway when someone comes back or turns it off.
+        await delete(chosen, automatic: true) { @MainActor in
+            self.isUnattended() && UserDefaults.standard.string(forKey: "automatic") == schedule.rawValue
+        }
+        if removed > 0 {
+            notify("cleaned", "Headroom freed \(removed.size)", "It cleared caches, build output and old files. See History for the list.")
         }
     }
 
@@ -123,14 +195,18 @@ final class Store {
         let last = defaults.object(forKey: "lastWarned") as? Date ?? .distantPast
         guard isLow, Bundle.main.bundleIdentifier != nil, Date().timeIntervalSince(last) > 86400 else { return }
         defaults.set(Date(), forKey: "lastWarned")
-        let free = disk.free.size
+        notify("low-space", "Your disk is almost full", "\(disk.free.size) left. Open Headroom to see what you can clear.")
+    }
+
+    private func notify(_ id: String, _ title: String, _ body: String) {
+        guard Bundle.main.bundleIdentifier != nil, Bundle.main.bundlePath.hasSuffix(".app") else { return }
         Task {
             let center = UNUserNotificationCenter.current()
             guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
             let content = UNMutableNotificationContent()
-            content.title = "Your disk is almost full"
-            content.body = "\(free) left. Open Headroom to see what you can clear."
-            try? await center.add(UNNotificationRequest(identifier: "low-space", content: content, trigger: nil))
+            content.title = title
+            content.body = body
+            try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
         }
     }
 }

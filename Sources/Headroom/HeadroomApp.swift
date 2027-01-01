@@ -18,6 +18,11 @@ struct HeadroomApp: App {
             }
         }
 
+        Window("History", id: "history") {
+            HistoryView().environment(store).frame(minWidth: 420, minHeight: 280)
+        }
+        .defaultSize(width: 520, height: 460)
+
         Settings { SettingsView().environment(store) }
 
         MenuBarExtra(isInserted: $showInMenuBar) {

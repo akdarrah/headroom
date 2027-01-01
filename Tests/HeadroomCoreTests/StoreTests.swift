@@ -32,4 +32,50 @@ import XCTest
         store.scan(); try await settle()
         XCTAssertEqual(store.chosen.map(\.tool), [.rust], "what the user turned off stays off; review items start unticked")
     }
+
+    /// Runs the automatic path on a throwaway home that is passed in, never the real one.
+    func testAutomaticCleaningWaitsItsTurnAndKeepsWhatTheUserTurnedOff() async throws {
+        let base = SafetyTests(); try base.setUpWithError(); defer { base.tearDown() }
+        let defaults = UserDefaults.standard, keys = ["unchecked", "warnBelow", "automatic", "lastAutomatic"]
+        keys.forEach(defaults.removeObject); defaults.set(0, forKey: "warnBelow")
+        defer { keys.forEach(defaults.removeObject) }
+        try base.worktree(); try base.write(".npm/_npx/1/a"); try base.write(".cache/whisper/m")
+        for path in ["Developer/app/target", "Developer/tree", ".npm", ".cache"] { base.age(path) }
+        let sweeper = base.scanner()
+        XCTAssertTrue(sweeper.home.contains("headroom-test-"))
+        let store = Store { sweeper }
+        func target() -> Bool { base.there("Developer/app/target") }
+
+        store.isUnattended = { true }
+        await store.cleanAutomatically()
+        XCTAssertTrue(target(), "off until turned on"); XCTAssertNil(defaults.object(forKey: "lastAutomatic"))
+
+        defaults.set("daily", forKey: "automatic")
+        store.isUnattended = { false }
+        await store.cleanAutomatically()
+        XCTAssertTrue(target(), "waits while someone is using it")
+
+        store.isUnattended = { true }; store.confirming = true
+        await store.cleanAutomatically()
+        XCTAssertTrue(target(), "waits while the delete question is open")
+        store.confirming = false
+
+        var asked = 0
+        store.isUnattended = { asked += 1; return asked == 1 }
+        await store.cleanAutomatically()
+        XCTAssertTrue(target(), "stops when someone comes back during the scan")
+        XCTAssertNil(defaults.object(forKey: "lastAutomatic"), "and tries again later")
+
+        store.select(try XCTUnwrap(store.items.first { $0.tool == .node }), false)
+        store.isUnattended = { true }
+        await store.cleanAutomatically()
+        XCTAssertFalse(target())
+        XCTAssertTrue(base.there(".npm/_npx/1/a"), "turned off by the user")
+        XCTAssertTrue(base.there("Developer/tree") && base.there(".cache/whisper/m"), "review items")
+        XCTAssertEqual(store.history.map(\.automatic), [true])
+
+        try base.write("Developer/app/target/CACHEDIR.TAG"); base.age("Developer/app/target")
+        await store.cleanAutomatically()
+        XCTAssertTrue(target(), "once a day")
+    }
 }

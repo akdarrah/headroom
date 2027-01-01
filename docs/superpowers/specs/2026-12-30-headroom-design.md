@@ -23,6 +23,9 @@ Approved by Adam on 2026-12-30.
 6. Claude job scratch folders are offered only while the job is finished, and never folders in them that hold a git checkout.
 7. Data that looks like cache is not Safe: editor Local History, package stores that projects run from, and AI models go to Review. Browser profiles and login tokens inside cache folders, and Godot export credentials, are never touched. Cache folders the app does not know by name are not offered.
 8. Every check runs again at the moment of deletion. An item whose warning changed since the scan is skipped, and nothing beyond what the scan showed is deleted.
+9. Automatic cleaning is off until the user turns it on. It scans afresh, then deletes only plain Safe items with no warning that the user hasn't turned off: never worktrees, simulators, virtual machines or the Trash. It waits until nobody has used Headroom for ten minutes, and records its turn before it starts so a crash can't repeat it.
+10. Anything on the Never Touch list, inside it or holding it is kept, at the scan and again at deletion.
+11. Every deletion is added to the history in Application Support as it happens.
 
 ## Approaches
 - **SwiftUI (picked)**: native look, small, no dependencies.

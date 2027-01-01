@@ -3,9 +3,10 @@ import SwiftUI
 
 struct MainView: View {
     @Environment(Store.self) private var store
-    @State private var confirming = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
+        @Bindable var store = store
         VStack(spacing: 0) {
             header.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 14)
             Divider()
@@ -18,10 +19,13 @@ struct MainView: View {
                 Button("Scan Again", systemImage: "arrow.clockwise") { store.scan() }
                     .disabled(store.phase != .ready).help("Scan again")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button("History", systemImage: "clock") { openWindow(id: "history") }.help("What Headroom has deleted")
+            }
             ToolbarItem(placement: .primaryAction) { SettingsLink().help("Settings") }
         }
         .task { if !store.hasScanned { store.scan() } }
-        .confirmationDialog("Delete \(store.chosenSize.size) from this Mac?", isPresented: $confirming) {
+        .confirmationDialog("Delete \(store.chosenSize.size) from this Mac?", isPresented: $store.confirming) {
             Button("Delete", role: .destructive) { store.clean() }
         } message: { Text(store.confirmation) }
     }
@@ -36,7 +40,8 @@ struct MainView: View {
                 }
                 Spacer()
                 if store.phase != .ready { ProgressView().controlSize(.small).padding(.trailing, 6) }
-                Button { confirming = true } label: {
+                goals
+                Button { store.confirming = true } label: {
                     Text(store.chosen.isEmpty ? "Free Up Space" : "Free Up \(store.chosenSize.size)")
                         .monospacedDigit().padding(.horizontal, 6)
                 }
@@ -46,6 +51,19 @@ struct MainView: View {
             StorageBar(disk: store.disk, safe: store.safeSize, review: store.reviewSize, legend: true)
         }
         .animation(.smooth, value: store.disk.free)
+    }
+
+    private var goals: some View {
+        Menu("Select") {
+            Button("Everything Safe") { store.select(freeing: .max) }
+            Divider()
+            ForEach([5, 10, 20, 50, 100] as [Int64], id: \.self) { gb in
+                Button("Enough to Free \(gb) GB") { store.select(freeing: gb * 1_000_000_000) }
+                    .disabled(store.suggestedSize < gb * 1_000_000_000)
+            }
+        }
+        .controlSize(.large).fixedSize().disabled(store.phase != .ready || store.suggestedSize == 0)
+        .help("Select just enough safe items, starting with the ones you haven’t used for longest")
     }
 
     private var status: String {
@@ -165,6 +183,7 @@ private struct ItemRow: View {
             if item.location != "/" {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.location)]) }
             }
+            if let folder = item.folder { Button("Never Touch This") { store.neverTouch(folder) }.disabled(store.phase != .ready) }
         }
     }
 }
