@@ -27,6 +27,11 @@ Approved by Adam on 2026-12-30.
 10. Anything on the Never Touch list, inside it or holding it is kept, at the scan and again at deletion.
 11. Every deletion is added to the history in Application Support as it happens.
 12. The user's own files go only to the Trash, only when picked by hand, and can be put back until it is emptied. Nothing in the Library, hidden folders, repositories' insides, photo libraries' insides or the main home folders can be picked. A file that was replaced or changed since the scan, or is in use, is kept.
+13. Uninstalling matches the app's exact bundle ID or exact name only, skips files another installed app shares, and keeps everything when the app is running. Leftovers need a maker with nothing installed and a month without changes. What belongs is worked out again before moving.
+14. Of identical files one always stays, unchanged since it was compared.
+15. Without Full Disk Access, other apps' private folders are skipped: opening them makes macOS stop the scan and question the user.
+16. Docker is pruned only when it runs on this Mac, and volumes never. Language versions that are newest, default or asked for by a project are not offered.
+17. The command-line tool and its MCP server only read.
 
 ## Approaches
 - **SwiftUI (picked)**: native look, small, no dependencies.

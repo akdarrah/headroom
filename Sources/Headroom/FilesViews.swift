@@ -213,7 +213,7 @@ struct AppsView: View {
         FilesPage(waiting: "Looking through your apps…", isReady: files.apps != nil, notesAccess: true, picks: picks, scan: files.findApps, act: { files.uninstall(withFiles: withFiles) }) {
             VStack(spacing: 0) {
                 HStack {
-                    Text("\(files.apps?.count ?? 0) apps").font(.headline)
+                    Text(files.apps?.count == 1 ? "1 app" : "\(files.apps?.count ?? 0) apps").font(.headline)
                     Spacer()
                     Toggle("Also remove each app’s settings and data", isOn: $withFiles).toggleStyle(.checkbox)
                 }
