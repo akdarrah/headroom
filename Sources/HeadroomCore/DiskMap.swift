@@ -161,6 +161,7 @@ extension Sweeper {
 
     private static func measure(_ real: String, as path: String, depth: Int, device: dev_t, smallest: Int64, links: Links, counter: Counter, skip: Set<String>?) -> Node {
         var result = Node(path: path, isFolder: true), st = stat()
+        if skip != nil, path == "/Volumes" { return result } // other disks; just opening one can raise a question
         // Nil means full access. Photo and music libraries are behind a question too.
         if let skip, skip.contains(path) || ["photoslibrary", "musiclibrary", "tvlibrary"].contains((path as NSString).pathExtension.lowercased()) { return result }
         let dir = open(real, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)

@@ -148,7 +148,7 @@ struct LargeFilesView: View {
     @State private var kind = Kind.all
 
     var body: some View {
-        FilesPage(waiting: "Looking for large files…", isReady: files.map != nil, picks: files.filePicks, scan: files.scan, act: files.moveToTrash) {
+        FilesPage(waiting: "Looking for large files…", isReady: files.map != nil, picks: files.filePicks, scan: files.scan, act: { files.moveToTrash() }) {
             let sorted = files.large.filter(kind.matches).sorted { order == .size ? $0.size > $1.size : $0.changed < $1.changed }
             VStack(spacing: 0) {
                 HStack {
@@ -174,7 +174,7 @@ struct DuplicatesView: View {
     @Environment(FilesStore.self) private var files
 
     var body: some View {
-        FilesPage(waiting: "Comparing your files…", isReady: files.copies != nil, picks: files.filePicks, scan: files.findDuplicates, act: files.moveToTrash) {
+        FilesPage(waiting: "Comparing your files…", isReady: files.copies != nil, picks: files.filePicks, scan: files.findDuplicates, act: { files.moveToTrash(keepingOne: true) }) {
             let copies = files.copies ?? []
             if copies.isEmpty {
                 ContentUnavailableView("No Duplicates", systemImage: "doc.on.doc", description: Text("None of your files over 5 MB are the same."))
@@ -225,7 +225,7 @@ struct AppsView: View {
                         Section {
                             ForEach(files.leftovers) { AppRow(app: $0, withFiles: true) }
                         } header: {
-                            HStack(spacing: 8) { Text("Left Behind"); Text("Files of apps that are gone, unused for a month. They may hold things you made.").fontWeight(.regular) }
+                            HStack(spacing: 8) { Text("Left Behind"); Text("No matching app found, and unchanged for a month. May hold things you made.").fontWeight(.regular) }
                         }
                     }
                 }
@@ -274,7 +274,7 @@ struct DiskMapView: View {
     @Environment(FilesStore.self) private var files
 
     var body: some View {
-        FilesPage(waiting: "Measuring your disk…", isReady: files.map != nil, notesAccess: true, picks: files.filePicks, scan: files.scan, act: files.moveToTrash) {
+        FilesPage(waiting: "Measuring your disk…", isReady: files.map != nil, notesAccess: true, picks: files.filePicks, scan: files.scan, act: { files.moveToTrash() }) {
             if let map = files.map, let node = map.find(files.here) ?? files.map {
                 VStack(spacing: 0) {
                     path(to: node, from: map).padding(.horizontal, 16).padding(.vertical, 9)
