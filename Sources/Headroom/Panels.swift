@@ -34,12 +34,13 @@ struct MenuBarView: View {
 
 struct HistoryView: View {
     @Environment(Store.self) private var store
+    @Environment(FilesStore.self) private var files
     @State private var runs: [History.Run] = []
 
     var body: some View {
         Group {
             if runs.isEmpty {
-                ContentUnavailableView("No History Yet", systemImage: "clock", description: Text("What Headroom deletes is listed here."))
+                ContentUnavailableView("No History Yet", systemImage: "clock", description: Text("What Headroom deletes or moves to the Trash is listed here."))
             } else {
                 List {
                     Section {
@@ -49,14 +50,14 @@ struct HistoryView: View {
                             } label: {
                                 HStack {
                                     Text(run.id, format: .dateTime.weekday().month().day().hour().minute())
-                                    if run.automatic { Text("Automatic").font(.caption).foregroundStyle(.secondary) }
+                                    if run.automatic || run.isTrash { Text(run.automatic ? "Automatic" : "Moved to the Trash").font(.caption).foregroundStyle(.secondary) }
                                     Spacer()
                                     Text(run.removed.size).monospacedDigit().foregroundStyle(.secondary)
                                 }
                             }
                         }
                     } header: {
-                        HStack { Text("Freed so far"); Spacer(); Text(runs.reduce(0) { $0 + $1.removed }.size).monospacedDigit() }
+                        HStack { Text("Freed so far"); Spacer(); Text(runs.filter { !$0.isTrash }.reduce(0) { $0 + $1.removed }.size).monospacedDigit() }
                     }
                 }
                 .listStyle(.inset)
@@ -64,6 +65,7 @@ struct HistoryView: View {
         }
         .onAppear { runs = store.history }
         .onChange(of: store.phase) { if store.phase == .ready { runs = store.history } }
+        .onChange(of: files.results) { runs = store.history }
     }
 
     private func row(_ entry: History.Entry) -> some View {
@@ -73,6 +75,7 @@ struct HistoryView: View {
                 Text(entry.problem ?? entry.tool.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            if files.canPutBack(entry) { Button("Put Back") { files.putBack([entry]) }.controlSize(.small) }
             Text(entry.problem != nil && entry.removed == 0 ? "Skipped" : entry.removed.size).monospacedDigit().foregroundStyle(.secondary)
         }
         .help(entry.location)
@@ -86,7 +89,6 @@ struct SettingsView: View {
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @AppStorage("automatic") private var automatic = Schedule.never.rawValue
     @State private var folders = UserDefaults.standard.stringArray(forKey: "projectFolders") ?? []
-    @State private var neverTouch = UserDefaults.standard.stringArray(forKey: "neverTouch") ?? []
     @State private var choosingNeverTouch = false
     @State private var problem: String?
     @State private var choosing = false
@@ -123,9 +125,9 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                ForEach(neverTouch, id: \.self) { folder in
+                ForEach(store.kept, id: \.self) { folder in
                     LabeledContent((folder as NSString).abbreviatingWithTildeInPath) {
-                        Button("Remove", systemImage: "minus.circle") { saveNeverTouch(neverTouch.filter { $0 != folder }) }
+                        Button("Remove", systemImage: "minus.circle") { store.allow(folder) }
                             .labelStyle(.iconOnly).buttonStyle(.borderless)
                     }
                 }
@@ -133,7 +135,7 @@ struct SettingsView: View {
                     .fileImporter(isPresented: $choosingNeverTouch, allowedContentTypes: [.folder]) { result in
                         guard let path = try? result.get().path(percentEncoded: false) else { return }
                         let clean = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-                        if !neverTouch.contains(clean) { saveNeverTouch(neverTouch + [clean]) }
+                        store.neverTouch(clean)
                     }
             } header: { Text("Never Touch") } footer: {
                 Text("Headroom leaves these folders and everything in them alone.").font(.caption).foregroundStyle(.secondary)
@@ -150,7 +152,6 @@ struct SettingsView: View {
                 Text("Headroom already looks in common places such as ~/Developer, ~/Projects and ~/Code.").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .onAppear { neverTouch = UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] } // the list's own menu adds to it too
         .formStyle(.grouped).frame(width: 440).fixedSize(horizontal: false, vertical: true)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             guard let path = try? result.get().path(percentEncoded: false) else { return }
@@ -159,12 +160,6 @@ struct SettingsView: View {
             if !folders.contains(clean) { save(folders + [clean]) }
         }
         .alert("That didn’t work", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {} message: { Text(problem ?? "") }
-    }
-
-    private func saveNeverTouch(_ new: [String]) {
-        neverTouch = new
-        UserDefaults.standard.set(new, forKey: "neverTouch")
-        store.scan()
     }
 
     private func save(_ new: [String]) {

@@ -6,7 +6,7 @@ Approved by Adam on 2026-12-30.
 
 **Goal:** open the app, see what can go, clear it in a click or two. Works on any Mac (macOS 14+, Apple silicon and Intel). Looks like Apple made it.
 
-**Never:** delete source code, documents, renders, or anything the app does not recognise.
+**Never:** delete source code, documents, renders, or anything the app does not recognise. (Changed 2026-12-31, approved by Adam: files the user picks by hand may be moved to the Trash.)
 
 ## Behaviour
 - Storage bar, one Free Up button, list grouped by tool.
@@ -26,6 +26,7 @@ Approved by Adam on 2026-12-30.
 9. Automatic cleaning is off until the user turns it on. It scans afresh, then deletes only plain Safe items with no warning that the user hasn't turned off: never worktrees, simulators, virtual machines or the Trash. It waits until nobody has used Headroom for ten minutes, and records its turn before it starts so a crash can't repeat it.
 10. Anything on the Never Touch list, inside it or holding it is kept, at the scan and again at deletion.
 11. Every deletion is added to the history in Application Support as it happens.
+12. The user's own files go only to the Trash, only when picked by hand, and can be put back until it is emptied. Nothing in the Library, hidden folders, repositories' insides, photo libraries' insides or the main home folders can be picked. A file that was replaced or changed since the scan, or is in use, is kept.
 
 ## Approaches
 - **SwiftUI (picked)**: native look, small, no dependencies.

@@ -8,11 +8,11 @@ enum Rules {
         var items: [Item] = []
 
         func add(_ tool: Tool, _ title: String, _ detail: String, _ dir: String, _ tier: Tier = .safe, id: String? = nil, depth: Int = 1,
-                 only: (String) -> Bool = { _ in true },
+                 only: ((String) -> Bool)? = nil,
                  configure: (inout Item) -> Void = { _ in }) {
             // Resolve only below home, so a cache folder symlinked elsewhere is refused by the root check.
             guard let real = canonical(dir), real == dir else { return }
-            var entries = children(dir).filter { only(($0 as NSString).lastPathComponent) }
+            var entries = children(dir).filter { only?(($0 as NSString).lastPathComponent) ?? true }
             for _ in 1..<max(depth, 1) {
                 entries = entries.flatMap { entry -> [String] in
                     let inside = isRealFolder(entry) ? children(entry) : []
@@ -21,6 +21,7 @@ enum Rules {
             }
             guard !entries.isEmpty else { return }
             var item = Item(id: id ?? dir, tool, title, detail, tier, root: dir, candidates: entries)
+            if only == nil { item.wholeFolder = dir }
             configure(&item)
             items.append(item)
         }

@@ -2,6 +2,14 @@ import HeadroomCore
 import SwiftUI
 import UserNotifications
 
+extension Sweeper {
+    /// The real Mac, with the user's settings.
+    static func configured() -> Sweeper {
+        Sweeper(projectFolders: UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [],
+                neverTouch: { UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] })
+    }
+}
+
 @MainActor @Observable
 final class Store {
     enum Phase: Equatable { case ready, scanning, cleaning(String) }
@@ -18,7 +26,7 @@ final class Store {
 
     func select(_ item: Item, _ on: Bool) {
         if on { selected.insert(item.id) } else { selected.remove(item.id) }
-        guard item.preselected else { return }
+        guard item.tier == .safe else { return }
         if on { unchecked.remove(item.id) } else { unchecked.insert(item.id) }
         UserDefaults.standard.set(Array(unchecked), forKey: "unchecked")
     }
@@ -33,10 +41,7 @@ final class Store {
     }
 
     /// Tests pass their own sweeper so they can never reach the real home folder.
-    init(sweeper: @escaping () -> Sweeper = {
-        Sweeper(projectFolders: UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [],
-                neverTouch: UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [])
-    }) {
+    init(sweeper: @escaping () -> Sweeper = Sweeper.configured) {
         self.sweeper = sweeper
         UserDefaults.standard.register(defaults: ["warnBelow": Self.defaultWarning])
         checkSpace()
@@ -112,12 +117,12 @@ final class Store {
         Task { await delete(chosen) }
     }
 
-    private func delete(_ chosen: [Item], automatic: Bool = false) async {
+    private func delete(_ chosen: [Item], automatic: Bool = false, wanted: @escaping @Sendable () async -> Bool = { true }) async {
         phase = .cleaning("")
         outcomes = []
         let sweeper = self.sweeper()
         outcomes = await Task.detached {
-            await sweeper.clean(chosen, automatic: automatic) { item in Task { @MainActor in self.report(item) } }
+            await sweeper.clean(chosen, automatic: automatic, wanted: wanted) { item in Task { @MainActor in self.report(item) } }
         }.value
         await rescan()
     }
@@ -133,9 +138,14 @@ final class Store {
 
     // MARK: Never touch
 
+    private(set) var kept = UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] {
+        didSet { UserDefaults.standard.set(kept, forKey: "neverTouch") }
+    }
+
+    func allow(_ folder: String) { kept.removeAll { $0 == folder }; scan() }
+
     func neverTouch(_ folder: String) {
-        let defaults = UserDefaults.standard, list = defaults.stringArray(forKey: "neverTouch") ?? []
-        if !list.contains(folder) { defaults.set(list + [folder], forKey: "neverTouch") }
+        if !kept.contains(folder) { kept.append(folder) }
         let sweeper = self.sweeper()
         items = items.map(sweeper.protect)
     }
@@ -163,9 +173,12 @@ final class Store {
         }
         let chosen = items.filter { $0.unattended && !unchecked.contains($0.id) }
         guard !chosen.isEmpty else { return }
-        await delete(chosen, automatic: true)
-        if let run = history.first, run.automatic, run.removed > 0 {
-            notify("cleaned", "Headroom freed \(run.removed.size)", "It cleared caches, build output and old files. See History for the list.")
+        // Stops partway when someone comes back or turns it off.
+        await delete(chosen, automatic: true) { @MainActor in
+            self.isUnattended() && UserDefaults.standard.string(forKey: "automatic") == schedule.rawValue
+        }
+        if removed > 0 {
+            notify("cleaned", "Headroom freed \(removed.size)", "It cleared caches, build output and old files. See History for the list.")
         }
     }
 

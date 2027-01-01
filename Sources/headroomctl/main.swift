@@ -11,7 +11,7 @@ let results = Results()
 // Inside the app bundle the app's settings are already the standard ones.
 let app = "com.akdarrah.headroom"
 let defaults = Bundle.main.bundleIdentifier == app ? UserDefaults.standard : UserDefaults(suiteName: app)
-let sweeper = Sweeper(projectFolders: defaults?.stringArray(forKey: "projectFolders") ?? [], neverTouch: defaults?.stringArray(forKey: "neverTouch") ?? [])
+let sweeper = Sweeper(projectFolders: defaults?.stringArray(forKey: "projectFolders") ?? [], neverTouch: { UserDefaults(suiteName: app)?.stringArray(forKey: "neverTouch") ?? UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] })
 func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
 if CommandLine.arguments.contains("--map") {
     let map = await sweeper.map()

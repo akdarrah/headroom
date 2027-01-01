@@ -25,7 +25,7 @@ final class FilesTests: XCTestCase {
     }
 
     func testWhatMayNeverBeTrashed() {
-        let s = Sweeper(home: home, neverTouch: [home + "/Movies/keep"], system: false)
+        let s = Sweeper(home: home, neverTouch: { [home] in [home + "/Movies/keep"] }, system: false)
         for path in ["", "/Library", "/Library/Application Support/x", "/.ssh", "/.ssh/id", "/Documents", "/Desktop", "/Movies", "/Applications",
                      "/Developer/app/.git", "/Developer/app/.git/objects/a", "/Movies/keep", "/Movies/keep/a", "/Pictures/P.photoslibrary/originals/1.heic", "/Documents/../.ssh/id"] {
             XCTAssertNotNil(s.whyKeep(home + path), path)

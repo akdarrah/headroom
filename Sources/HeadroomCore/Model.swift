@@ -43,6 +43,8 @@ public struct Item: Codable, Identifiable, Sendable {
     var skipCheckouts = false
     /// Temporary files: moving one here counts as a change, and sockets are kept.
     var isTemporary = false
+    /// Set when everything in this folder is on offer, now and later.
+    var wholeFolder: String?
     var isBuildFolder = false
     var isProjectLog = false
     /// A Claude job's state file, which must still say it is finished.
@@ -63,7 +65,7 @@ public struct Item: Codable, Identifiable, Sendable {
     }
 
     /// The one folder this item is about, when there is only one.
-    public var folder: String? { candidates.count == 1 && action != .colima ? candidates[0] : nil }
+    public var folder: String? { wholeFolder ?? (candidates.count == 1 && action != .colima ? candidates[0] : nil) }
     public var location: String { candidates.count == 1 ? candidates[0] : root }
 }
 
