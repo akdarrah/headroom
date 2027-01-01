@@ -41,9 +41,10 @@ final class FilesStore {
 
     func findDuplicates() {
         guard phase == .ready else { return }
+        let again = copies != nil
         begin(); copies = nil
         Task {
-            if map == nil { await measure() }
+            if map == nil || again { await measure() }
             let sweeper = self.sweeper()
             if let map { copies = await Task.detached { await sweeper.duplicates(in: map) }.value }
             finish()
@@ -56,15 +57,27 @@ final class FilesStore {
         Task { await listApps(); finish() }
     }
 
+    /// Every list already on show.
+    private func refresh() {
+        guard phase == .ready else { scanAgain = true; return }
+        begin()
+        Task {
+            if apps != nil { await listApps() }
+            if map != nil { await measure() }
+            finish()
+        }
+    }
+
     private func begin() { phase = .scanning(0); picked = []; results = [] }
     private func finish() {
         phase = .ready
-        if scanAgain { scanAgain = false; scan() }
+        if scanAgain { scanAgain = false; refresh() }
     }
 
     private func measure() async {
         let sweeper = self.sweeper()
         let new = await sweeper.map { n in Task { @MainActor in self.report(n) } }
+        copies = nil // compared on the old map
         await show(new)
         if map?.find(here) == nil { here = new.path }
     }
@@ -104,12 +117,14 @@ final class FilesStore {
                 await sweeper.uninstall(chosen) { name in Task { @MainActor in if case .moving = self.phase { self.phase = .moving(name) } } }
             }.value
             await listApps()
+            if let map { await show(map.removing(Set(done.filter { $0.problem == nil }.map(\.location)))) }
             picked = []; results = done; finish()
         }
     }
 
-    func moveToTrash() {
-        let nodes = chosen, copies = copies ?? []
+    /// With `keepingOne`, for the Duplicates page, one of each set of copies always stays.
+    func moveToTrash(keepingOne: Bool = false) {
+        let nodes = chosen, copies = keepingOne ? copies ?? [] : []
         guard phase == .ready, !nodes.isEmpty else { return }
         phase = .moving("")
         results = []
@@ -139,8 +154,7 @@ final class FilesStore {
         results = []
         guard failed.count < entries.count else { return }
         // What came back belongs in the lists again.
-        let hadApps = apps != nil
-        if map != nil { copies = nil; scan() } else if hadApps { findApps() }
+        refresh()
     }
     func dismiss() { results = []; problem = nil }
 }

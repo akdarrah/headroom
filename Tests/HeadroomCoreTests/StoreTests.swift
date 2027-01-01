@@ -106,4 +106,44 @@ import XCTest
         files.putBack(files.moved); try await settle()
         XCTAssertTrue(base.there("Movies/trip/a.mov")); XCTAssertNil(files.problem); XCTAssertNotNil(files.map?.find(file))
     }
+
+    /// What the buttons on the Duplicates and Apps pages do, from picking to Put Back.
+    func testTrashAndPutBackKeepEveryListRight() async throws {
+        let base = SafetyTests(); try base.setUpWithError(); defer { base.tearDown() }
+        let same = String(repeating: "x", count: 6_000_000), copies = ["Documents/talk.mov", "Desktop/talk copy.mov", "Downloads/talk.mov"]
+        for path in copies { try base.write(path, same) }
+        try base.write("Applications/Pad.app/Contents/Info.plist", "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>com.acme.pad</string><key>CFBundleName</key><string>Pad</string></dict></plist>")
+        try base.write("Library/Application Support/Pad/db")
+        let sweeper = base.scanner(), files = FilesStore { sweeper }
+        func settle() async throws {
+            for _ in 0..<600 where files.phase != .ready { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(files.phase, .ready)
+        }
+        func left() -> Int { copies.filter(base.there).count }
+
+        files.findApps(); try await settle()
+        files.findDuplicates(); try await settle()
+        let group = try XCTUnwrap(files.copies?.first); XCTAssertEqual(group.files.count, 3)
+        files.picked = Set(group.files.map(\.path))
+        files.moveToTrash(keepingOne: true); try await settle()
+        XCTAssertEqual(left(), 3, "with every copy picked, none goes"); XCTAssertEqual(files.skipped.count, 3)
+        files.picked = Set(group.files.dropFirst().map(\.path))
+        files.moveToTrash(keepingOne: true); try await settle()
+        XCTAssertEqual(left(), 1); XCTAssertEqual(files.copies?.count, 0); XCTAssertTrue(files.picked.isEmpty)
+        files.putBack(files.moved); try await settle()
+        XCTAssertEqual(left(), 3); XCTAssertNil(files.problem)
+        files.findDuplicates(); try await settle()
+        XCTAssertEqual(files.copies?.first?.files.count, 3)
+
+        files.scan(); try await settle()
+        XCTAssertNil(files.copies, "a new map needs a new comparison")
+
+        files.picked = Set((files.apps ?? []).map(\.id)); files.uninstall(withFiles: true); try await settle()
+        XCTAssertFalse(base.there("Applications/Pad.app") || base.there("Library/Application Support/Pad")); XCTAssertEqual(files.apps?.count, 0)
+        XCTAssertNil(files.map?.find(base.home + "/Applications/Pad.app"))
+        let moved = files.moved
+        files.scan(); files.putBack(moved) // put back while a scan is running
+        try await settle()
+        XCTAssertEqual(files.apps?.map(\.name), ["Pad"]); XCTAssertTrue(base.there("Library/Application Support/Pad/db"))
+    }
 }

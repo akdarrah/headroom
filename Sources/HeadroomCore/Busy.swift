@@ -60,7 +60,7 @@ struct Busy: Sendable {
             || command.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil // Claude Code runs under its version number
     }
 
-    private static func strings(in object: Any) -> [String] {
+    static func strings(in object: Any) -> [String] {
         if let text = object as? String { return [text] }
         if let list = object as? [Any] { return list.flatMap(strings) }
         if let map = object as? [String: Any] { return map.values.flatMap(strings) }

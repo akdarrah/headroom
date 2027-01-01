@@ -73,6 +73,8 @@ extension Sweeper {
     /// Whether another copy stays behind, unchanged since it was compared.
     func keepsACopy(of node: Node, in copies: [Copies], removing chosen: [Node]) -> Bool {
         guard let group = copies.first(where: { $0.files.contains { $0.path == node.path } }) else { return true }
+        // Edited since it was compared, so it may not be a copy any more.
+        guard group.files.contains(where: { $0.path == node.path && $0.inode == node.inode && $0.changed == node.changed }) else { return false }
         return group.files.contains { other in
             var st = stat()
             return !chosen.contains { $0.path == other.path || other.path.hasPrefix($0.path + "/") }

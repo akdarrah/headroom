@@ -20,6 +20,8 @@ struct FilesPage<Content: View>: View {
     @State private var confirming = false
     let waiting: String
     var isReady: Bool
+    /// Missing access makes this page's sizes too small.
+    var notesAccess = false
     var picks: Picks
     let scan: () -> Void
     let act: () -> Void
@@ -27,7 +29,7 @@ struct FilesPage<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !hideAccessNote, !Sweeper.hasFullAccess {
+            if notesAccess, !hideAccessNote, !Sweeper.hasFullAccess {
                 banner("lock.fill", .secondary, "Headroom skips other apps’ private folders, so some sizes are too small. Full Disk Access lets it see them.") {
                     Link("Open Settings", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
                 } dismiss: { hideAccessNote = true }
@@ -143,20 +145,23 @@ struct LargeFilesView: View {
     enum Order: String, CaseIterable { case size = "Largest", age = "Oldest" }
     @Environment(FilesStore.self) private var files
     @State private var order = Order.size
+    @State private var kind = Kind.all
 
     var body: some View {
-        FilesPage(waiting: "Looking for large files…", isReady: files.map != nil, picks: files.filePicks, scan: files.scan, act: files.moveToTrash) {
-            let sorted = files.large.sorted { order == .size ? $0.size > $1.size : $0.changed < $1.changed }
+        FilesPage(waiting: "Looking for large files…", isReady: files.map != nil, picks: files.filePicks, scan: files.scan, act: { files.moveToTrash() }) {
+            let sorted = files.large.filter(kind.matches).sorted { order == .size ? $0.size > $1.size : $0.changed < $1.changed }
             VStack(spacing: 0) {
                 HStack {
                     Text("\(sorted.count) files over 50 MB").font(.headline)
                     Text(sorted.reduce(0) { $0 + $1.size }.size).foregroundStyle(.secondary).monospacedDigit()
                     Spacer()
+                    Picker("Show", selection: $kind) { ForEach(Kind.allCases, id: \.self) { Text($0.rawValue) } }.labelsHidden().fixedSize()
+                        .onChange(of: kind) { files.picked = [] } // nothing picked may be out of sight
                     Picker("Sort by", selection: $order) { ForEach(Order.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented).fixedSize()
                 }
                 .padding(.horizontal, 16).padding(.vertical, 9)
                 if sorted.isEmpty {
-                    ContentUnavailableView("No Large Files", systemImage: "doc", description: Text("Nothing of yours is over 50 MB."))
+                    ContentUnavailableView("No Large Files", systemImage: "doc", description: Text(kind == .all ? "Nothing of yours is over 50 MB." : "None of these are over 50 MB."))
                 } else {
                     List(sorted) { NodeRow(node: $0, subtitle: (($0.path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath) }.listStyle(.inset)
                 }
@@ -169,7 +174,7 @@ struct DuplicatesView: View {
     @Environment(FilesStore.self) private var files
 
     var body: some View {
-        FilesPage(waiting: "Comparing your files…", isReady: files.copies != nil, picks: files.filePicks, scan: files.findDuplicates, act: files.moveToTrash) {
+        FilesPage(waiting: "Comparing your files…", isReady: files.copies != nil, picks: files.filePicks, scan: files.findDuplicates, act: { files.moveToTrash(keepingOne: true) }) {
             let copies = files.copies ?? []
             if copies.isEmpty {
                 ContentUnavailableView("No Duplicates", systemImage: "doc.on.doc", description: Text("None of your files over 5 MB are the same."))
@@ -206,10 +211,10 @@ struct AppsView: View {
         let picks = Picks(size: chosen.reduce(0) { $0 + (withFiles || $1.path == nil ? $1.size : $1.files.first?.size ?? 0) },
                           lines: chosen.map { $0.path == nil ? "\($0.name) (files left behind)" : withFiles && $0.files.count > 1 ? "\($0.name), with its settings and data" : $0.name },
                           paths: [])
-        FilesPage(waiting: "Looking through your apps…", isReady: files.apps != nil, picks: picks, scan: files.findApps, act: { files.uninstall(withFiles: withFiles) }) {
+        FilesPage(waiting: "Looking through your apps…", isReady: files.apps != nil, notesAccess: true, picks: picks, scan: files.findApps, act: { files.uninstall(withFiles: withFiles) }) {
             VStack(spacing: 0) {
                 HStack {
-                    Text("\(files.apps?.count ?? 0) apps").font(.headline)
+                    Text(files.apps?.count == 1 ? "1 app" : "\(files.apps?.count ?? 0) apps").font(.headline)
                     Spacer()
                     Toggle("Also remove each app’s settings and data", isOn: $withFiles).toggleStyle(.checkbox)
                 }
@@ -220,7 +225,7 @@ struct AppsView: View {
                         Section {
                             ForEach(files.leftovers) { AppRow(app: $0, withFiles: true) }
                         } header: {
-                            HStack(spacing: 8) { Text("Left Behind"); Text("Files of apps that are gone, unused for a month. They may hold things you made.").fontWeight(.regular) }
+                            HStack(spacing: 8) { Text("Left Behind"); Text("No matching app found, and unchanged for a month. May hold things you made.").fontWeight(.regular) }
                         }
                     }
                 }
@@ -269,7 +274,7 @@ struct DiskMapView: View {
     @Environment(FilesStore.self) private var files
 
     var body: some View {
-        FilesPage(waiting: "Measuring your disk…", isReady: files.map != nil, picks: files.filePicks, scan: files.scan, act: files.moveToTrash) {
+        FilesPage(waiting: "Measuring your disk…", isReady: files.map != nil, notesAccess: true, picks: files.filePicks, scan: files.scan, act: { files.moveToTrash() }) {
             if let map = files.map, let node = map.find(files.here) ?? files.map {
                 VStack(spacing: 0) {
                     path(to: node, from: map).padding(.horizontal, 16).padding(.vertical, 9)

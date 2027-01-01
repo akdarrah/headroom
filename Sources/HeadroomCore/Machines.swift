@@ -18,6 +18,14 @@ enum Machines {
             item.action = .runtime(id: runtime.identifier)
             return item
         }
+        let usage = exists("/usr/local/bin/docker") || exists("/opt/homebrew/bin/docker") ? dockerUsage() ?? [:] : [:]
+        for (kind, type) in dockerTypes where (usage[type] ?? 0) > 0 {
+            var item = Item(id: "docker-" + kind, .containers, kind == "builder" ? "Docker build cache" : "Unused Docker images",
+                            kind == "builder" ? "The next build of each image takes longer. Anything used in the last day is kept." : "No container uses them. Images made in the last day are kept. Images you built and never pushed must be built again.",
+                            .review, root: "/", candidates: [])
+            item.action = .docker(kind)
+            items.append(item)
+        }
         let disks = colimaDisks.map { home + $0 }.filter(isRealFolder)
         if !disks.isEmpty {
             var item = Item(id: "colima", .containers, "Colima", "Deletes every container, image and volume, including databases inside them.",
@@ -42,6 +50,11 @@ enum Machines {
             if !busy.reliable { item.blocked = "Couldn’t check whether it’s in use" }
             else if let devices = simulators() { if devices.contains(where: { $0.state != "Shutdown" }) { item.blocked = "A simulator is running" } }
             else { item.blocked = "Couldn’t check for running simulators" }
+        case .docker(let kind):
+            guard let size = dockerSize(kind) else { item.blocked = "Docker isn’t answering"; return item }
+            item.size = size
+            if !busy.reliable { item.blocked = "Couldn’t check whether it’s in use" }
+            return item
         case .colima:
             let status = run("colima", ["status"], timeout: 20)
             if status.status == 0 { item.blocked = "Running. Run colima stop first" }
@@ -57,6 +70,33 @@ enum Machines {
         }
         if item.blocked != nil { item.units = [] }
         return item
+    }
+
+    private static let dockerTypes = ["builder": "Build Cache", "image": "Images"]
+
+    /// Runs Docker against this Mac's own socket, pinned so neither another context nor a remote builder can step in. Nil when it points elsewhere.
+    static func docker(_ arguments: [String], timeout: TimeInterval = 30) -> Output? {
+        let host = run("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], timeout: 10).text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard host.hasPrefix("unix://") else { return nil }
+        return run("docker", arguments, timeout: timeout, extra: ["DOCKER_HOST": host, "BUILDX_BUILDER": "default"])
+    }
+
+    /// What Docker says it could free, by type. Nil when it isn't running.
+    static func dockerUsage() -> [String: Int64]? {
+        guard let out = docker(["system", "df", "--format", "{{json .}}"]), out.status == 0 else { return nil }
+        return dockerUsage(out.text)
+    }
+    static func dockerSize(_ kind: String) -> Int64? { dockerTypes[kind].flatMap { dockerUsage()?[$0] } }
+    static func dockerUsage(_ text: String) -> [String: Int64] {
+        struct Row: Decodable { var Reclaimable, `Type`: String }
+        var sizes: [String: Int64] = [:]
+        for line in text.split(separator: "\n") {
+            guard let row = try? JSONDecoder().decode(Row.self, from: Data(line.utf8)) else { continue }
+            let size = row.Reclaimable.prefix { $0 != " " }, number = size.prefix { $0.isNumber || $0 == "." }
+            let scale: [String: Double] = ["B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12]
+            if let n = Double(number), let unit = scale[String(size.dropFirst(number.count))] { sizes[row.Type] = Int64(n * unit) }
+        }
+        return sizes
     }
 
     struct Device: Decodable { var udid, name, state, dataPath: String; var lastUsedAt: Date? }

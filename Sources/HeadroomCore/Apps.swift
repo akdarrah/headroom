@@ -52,8 +52,13 @@ extension Sweeper {
         let offLimits = offLimits
         paths.removeAll { offLimits.contains(($0 as NSString).deletingLastPathComponent) }
         var seen = Set<String>()
-        return paths.compactMap(canonical).filter { path in
-            guard seen.insert(path).inserted, !isListed(path) else { return false }
+        return paths.compactMap { wanted -> String? in
+            // A link, here or at the folder above, could lead to another app's files.
+            guard let real = canonical(wanted), (real as NSString).lastPathComponent.lowercased() == (wanted as NSString).lastPathComponent.lowercased() else { return nil }
+            return real
+        }.filter { path in
+            var st = stat()
+            guard lstat(path, &st) == 0, st.st_mode & S_IFMT != S_IFLNK, seen.insert(path).inserted, !isListed(path) else { return false }
             return canonical((path as NSString).deletingLastPathComponent) == (path as NSString).deletingLastPathComponent && path.hasPrefix(library)
                 && Self.places.contains { (path as NSString).deletingLastPathComponent == library + $0.folder }
         }
@@ -63,7 +68,10 @@ extension Sweeper {
         let others = all.filter { $0.path != app.path }
         // A second copy, or an app with the same name, still needs the files.
         if others.contains(where: { $0.bundleID.lowercased() == app.bundleID.lowercased() }) { return [] }
-        let shared = others.contains { $0.name.lowercased() == app.name.lowercased() }
+        if system, NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID)
+            .contains(where: { $0.path != app.path && !$0.path.contains("/.Trash/") && exists($0.path) }) { return [] }
+        // Apps from one maker can share a folder, as Firefox and its Developer Edition do.
+        let shared = others.contains { $0.name.lowercased() == app.name.lowercased() || Self.maker($0.bundleID) == Self.maker(app.bundleID) }
         return related(id: app.bundleID, name: shared || Self.isSharedName(app.name) ? nil : app.name)
     }
 
@@ -88,6 +96,7 @@ extension Sweeper {
     }
 
     /// Files of apps that are gone: named like a bundle ID, from a maker with nothing installed, untouched for a month.
+    /// Tools without an app use such names too, so this is a guess the user has to judge.
     public func leftovers() async -> [AppFiles] {
         var ids: [String: String] = [:]
         let offLimits = offLimits
@@ -99,9 +108,9 @@ extension Sweeper {
                 if Self.isBundleID(id, parts: 3) { ids[id.lowercased()] = id }
             }
         }
-        let makers = installedMakers()
+        let makers = installedMakers(), agents = launchAgents()
         return ids.values.compactMap { id in
-            guard isGone(id, makers: makers) else { return nil }
+            guard isGone(id, makers: makers, agents: agents) else { return nil }
             let paths = related(id: id, name: nil)
             let now = now()
             guard paths.allSatisfy({ now.timeIntervalSince(measureTree($0, now: now).newest) > 30 * 86400 }) else { return nil }
@@ -113,7 +122,16 @@ extension Sweeper {
     private static func maker(_ id: String) -> String { id.lowercased().split(separator: ".").prefix(2).joined(separator: ".") }
     private func installedMakers() -> Set<String> { Set(installed().map { Self.maker($0.bundleID) }) }
 
-    private func isGone(_ id: String, makers: Set<String>) -> Bool {
+    /// Names and contents of everything started in the background, in lower case.
+    private func launchAgents() -> String {
+        ([home + "/Library/LaunchAgents"] + (system ? ["/Library/LaunchAgents", "/Library/LaunchDaemons"] : [])).flatMap(children).map { path in
+            let plist = FileManager.default.contents(atPath: path).flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) }
+            return path + "\n" + (plist.map(Busy.strings) ?? []).joined(separator: "\n")
+        }.joined(separator: "\n").lowercased()
+    }
+
+    private func isGone(_ id: String, makers: Set<String>, agents: String) -> Bool {
+        if agents.contains(id.lowercased()) { return false } // a tool that was never an app, and still runs
         if id.lowercased().hasPrefix("com.apple.") || makers.contains(Self.maker(id)) { return false }
         return !system || NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) == nil // an app kept somewhere else
     }
@@ -127,7 +145,9 @@ extension Sweeper {
 
     /// Moves apps and the files chosen with them to the Trash. An app goes first: if it has to stay, so do its files.
     public func uninstall(_ apps: [AppFiles], progress: @escaping @Sendable (String) -> Void = { _ in }) async -> [History.Entry] {
-        let busy = snapshot?() ?? Busy.snapshot(home: home, onlyPrograms: true), run = Date()
+        // An app's own login item doesn't mean it is running. For files without an app it does count.
+        let running = snapshot?() ?? Busy.snapshot(home: home, onlyPrograms: true), run = Date()
+        let inUse = apps.contains { $0.path == nil } ? snapshot?() ?? Busy.snapshot(home: home) : running
         history.trim()
         var entries: [History.Entry] = []
         for app in apps {
@@ -140,11 +160,11 @@ extension Sweeper {
                 }
                 allowed = Set([path] + related(now, among: all))
             } else {
-                allowed = isGone(app.bundleID, makers: installedMakers()) ? Set(related(id: app.bundleID, name: nil)) : []
+                allowed = isGone(app.bundleID, makers: installedMakers(), agents: launchAgents()) ? Set(related(id: app.bundleID, name: nil)) : []
             }
             for file in app.files {
                 // Apps rewrite their files all the time, so look at each one afresh. What belongs is decided by name.
-                var entry = move(weigh(file.path), tool: .apps, run: run, busy: busy) { path in
+                var entry = move(weigh(file.path), tool: .apps, run: run, busy: app.path == nil ? inUse : running) { path in
                     isListed(path) ? "On your Never Touch list" : allowed.contains(path) ? nil : "No longer belongs to an app you’re removing"
                 }
                 if file.path == app.path, entry.problem == "In use" { entry.problem = "Running. Quit it first" }

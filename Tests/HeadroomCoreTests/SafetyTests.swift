@@ -332,6 +332,72 @@ final class SafetyTests: XCTestCase {
 
 func XCTUnwrapAsync<T>(_ value: T?) async throws -> T { try XCTUnwrap(value) }
 
+/// What the newer rules offer, and what they must leave out.
+final class MoreRulesTests: XCTestCase {
+    let base = SafetyTests()
+    override func setUpWithError() throws { try base.setUpWithError() }
+    override func tearDown() { base.tearDown() }
+
+    func testOldLanguageVersionsKeepNewestDefaultAndAskedFor() async throws {
+        for v in ["v18.1.0", "v20.2.0", "v22.3.0", "v24.0.0"] { try base.write(".nvm/versions/node/\(v)/bin/node") }
+        try base.write(".nvm/alias/default", "20\n"); try base.write("Developer/shop/.nvmrc", "v22\n")
+        for v in ["3.1.0", "3.2.0", "3.3.0"] { try base.write(".rbenv/versions/\(v)/bin/ruby") }
+        try base.write("Developer/mono/api/.tool-versions", "ruby 3.1.0\n")
+        for t in ["nightly-aarch64-apple-darwin", "stable-aarch64-apple-darwin", "1.70-aarch64-apple-darwin"] { try base.write(".rustup/toolchains/\(t)/bin/rustc") }
+        try base.write(".rustup/settings.toml", "default_toolchain = \"nightly-aarch64-apple-darwin\"")
+        for dir in [".nvm", ".rbenv", ".rustup"] { base.age(dir) }
+        let items = await base.scan(base.scanner())
+        XCTAssertEqual(Set(items.map(\.title)), ["Node.js 18.1.0", "Ruby 3.2.0", "Rust 1.70-aarch64-apple-darwin"])
+        XCTAssertTrue(items.allSatisfy { $0.tier == .review && !$0.preselected && !$0.unattended })
+    }
+
+    func testArchivesBackupsAndCachesLandInTheRightTier() async throws {
+        try base.write("Library/Developer/Xcode/Archives/2026-01-01/App 1.xcarchive/Info.plist"); try base.write("Library/Application Support/MobileSync/Backup/abc/Manifest.db")
+        try base.write(".m2/repository/a/b.jar"); try base.write(".m2/settings.xml"); try base.write(".nuget/packages/a/b"); try base.write(".ivy2/cache/x"); try base.write(".ivy2/.credentials")
+        try base.write("Developer/web/package.json"); try base.write("Developer/web/.svelte-kit/out"); try base.write("Developer/ex/_build/out")
+        for dir in ["Library", ".m2", ".nuget", ".ivy2", "Developer"] { base.age(dir) }
+        let items = await base.scan(base.scanner()), tiers = Dictionary(uniqueKeysWithValues: items.map { ($0.title, $0.tier) })
+        XCTAssertEqual(tiers, ["Archive: App 1": .review, "abc": .review, "Maven packages": .review, "Ivy cache": .review, "NuGet packages": .review, "web/.svelte-kit": .safe])
+        _ = await base.scanner().clean(items) { _ in }
+        XCTAssertTrue(base.there(".m2/settings.xml") && base.there(".ivy2/.credentials") && base.there("Developer/ex/_build/out"))
+        XCTAssertFalse(base.there(".m2/repository/a") || base.there("Developer/web/.svelte-kit"))
+    }
+
+    func testUnclearVersionsAreNotOffered() async throws {
+        for v in ["v18.1.0", "v20.2.0", "v22.3.0"] { try base.write(".nvm/versions/node/\(v)/bin/node") }
+        try base.write(".nvm/alias/default", "lts/*\n")
+        for v in ["3.9.1", "3.10.1", "3.11.1", "3.12.1", "3.12.5", "3.13.1", "miniconda3-latest"] { try base.write(".pyenv/versions/\(v)/bin/python") }
+        try base.write(".pyenv/versions/3.9.1/envs/work/x"); try base.write("Developer/api/.venv/pyvenv.cfg", "home = /x\nversion = 3.10.1\n")
+        try base.write("Developer/.python-version", "3.11\n")
+        try base.write("Library/Caches/pypoetry/virtualenvs/api-x/pyvenv.cfg", "version_info = 3.12.5.final.0\n")
+        for dir in [".nvm", ".pyenv", "Developer"] { base.age(dir) }
+        let items = await base.scan(base.scanner())
+        XCTAssertEqual(items.filter { $0.title.contains(" 3.") || $0.title.hasPrefix("Node.js ") || $0.title.contains("conda") }.map(\.title), ["Python 3.12.1"])
+    }
+
+    func testCachesThatHoldTheUsersOwnThings() async throws {
+        try base.write("Library/Caches/deno/location_data/a/kv.sqlite3"); try base.write("Library/Caches/deno/npm/x")
+        try base.write(".cache/pre-commit/patch1700000000-1"); try base.write(".cache/pre-commit/repoabc/x")
+        try base.write("Library/Caches/Coursier/arc/jdk/bin/java"); try base.write("Library/Caches/Coursier/v1/x")
+        try base.write("Developer/app/pubspec.yaml"); try base.write("Developer/app/.dart_tool/chrome-device/Default/Cookies")
+        for dir in ["Library", ".cache", "Developer"] { base.age(dir) }
+        let s = base.scanner(), items = await base.scan(s)
+        XCTAssertEqual(Set(items.map(\.title)), ["Deno cache", "Coursier packages"])
+        _ = await s.clean(items) { _ in }
+        for path in ["Library/Caches/deno/location_data/a/kv.sqlite3", ".cache/pre-commit/patch1700000000-1", "Library/Caches/Coursier/arc/jdk/bin/java"] { XCTAssertTrue(base.there(path), path) }
+        XCTAssertFalse(base.there("Library/Caches/deno/npm") || base.there("Library/Caches/Coursier/v1/x"))
+    }
+
+    func testReadsDockersSizes() {
+        let text = """
+        {"Active":"2","Reclaimable":"22.57kB (0%)","Size":"426.5MB","TotalCount":"3","Type":"Images"}
+        {"Active":"0","Reclaimable":"1.5GB","Size":"1.5GB","TotalCount":"9","Type":"Build Cache"}
+        {"Reclaimable":"?","Type":"Containers"}
+        """
+        XCTAssertEqual(Machines.dockerUsage(text), ["Images": 22570, "Build Cache": 1_500_000_000])
+    }
+}
+
 /// Automatic cleaning, the Never Touch list, goals and history.
 final class AutomaticTests: XCTestCase {
     let base = SafetyTests()
