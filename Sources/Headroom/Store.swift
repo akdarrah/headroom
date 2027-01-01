@@ -2,6 +2,14 @@ import HeadroomCore
 import SwiftUI
 import UserNotifications
 
+extension Sweeper {
+    /// The real Mac, with the user's settings.
+    static func configured() -> Sweeper {
+        Sweeper(projectFolders: UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [],
+                neverTouch: { UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] })
+    }
+}
+
 @MainActor @Observable
 final class Store {
     enum Phase: Equatable { case ready, scanning, cleaning(String) }
@@ -33,10 +41,7 @@ final class Store {
     }
 
     /// Tests pass their own sweeper so they can never reach the real home folder.
-    init(sweeper: @escaping () -> Sweeper = {
-        Sweeper(projectFolders: UserDefaults.standard.stringArray(forKey: "projectFolders") ?? [],
-                neverTouch: { UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] })
-    }) {
+    init(sweeper: @escaping () -> Sweeper = Sweeper.configured) {
         self.sweeper = sweeper
         UserDefaults.standard.register(defaults: ["warnBelow": Self.defaultWarning])
         checkSpace()

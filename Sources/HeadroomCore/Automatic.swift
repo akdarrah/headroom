@@ -40,6 +40,8 @@ public struct History: Sendable {
         public var tool: Tool, title, location: String
         public var removed: Int64
         public var problem: String?
+        /// Where it is in the Trash. Nothing is freed until the Trash is emptied.
+        public var trashed: String?
         /// What the item was made of, up to 200 paths.
         public var paths: [String]?
     }
@@ -48,6 +50,7 @@ public struct History: Sendable {
         public var automatic: Bool { entries[0].automatic }
         public var entries: [Entry]
         public var removed: Int64 { entries.reduce(0) { $0 + $1.removed } }
+        public var isTrash: Bool { entries.contains { $0.trashed != nil } }
     }
 
     let file: String

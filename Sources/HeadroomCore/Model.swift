@@ -6,7 +6,7 @@ public enum Tool: String, Codable, CaseIterable, Sendable {
     case rust = "Rust", node = "Node.js", xcode = "Xcode", simulators = "Simulators", android = "Android"
     case python = "Python", containers = "Containers", worktrees = "Git Worktrees", claude = "Claude Code"
     case models = "AI Models", browsers = "Browsers", apps = "App Caches", logs = "Logs", temp = "Temporary Files"
-    case other = "Other Tools"
+    case other = "Other Tools", files = "Your Files"
 }
 
 public enum Action: Codable, Sendable, Equatable {

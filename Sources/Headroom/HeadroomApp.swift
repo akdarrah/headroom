@@ -1,17 +1,47 @@
 import HeadroomCore
 import SwiftUI
 
+struct RootView: View {
+    enum Page: String, CaseIterable, Identifiable {
+        case cleanUp = "Clean Up", diskMap = "Disk Map", largeFiles = "Large Files"
+        var id: Self { self }
+        var symbol: String {
+            switch self {
+            case .cleanUp: "sparkles"
+            case .diskMap: "square.split.2x2"
+            case .largeFiles: "doc"
+            }
+        }
+    }
+    @AppStorage("page") private var page = Page.cleanUp
+
+    var body: some View {
+        NavigationSplitView {
+            List(Page.allCases, selection: Binding { page } set: { page = $0 ?? .cleanUp }) { Label($0.rawValue, systemImage: $0.symbol) }
+                .navigationSplitViewColumnWidth(min: 150, ideal: 165, max: 220)
+        } detail: {
+            switch page {
+            case .cleanUp: MainView()
+            case .diskMap: DiskMapView()
+            case .largeFiles: LargeFilesView()
+            }
+        }
+        .navigationTitle(page.rawValue)
+    }
+}
+
 @main
 struct HeadroomApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var store = Store()
+    @State private var files = FilesStore()
     @AppStorage("showInMenuBar") private var showInMenuBar = true
 
     var body: some Scene {
         Window("Headroom", id: "main") {
-            MainView().environment(store).frame(minWidth: 620, minHeight: 440)
+            RootView().environment(store).environment(files).frame(minWidth: 760, minHeight: 460)
         }
-        .defaultSize(width: 760, height: 680)
+        .defaultSize(width: 920, height: 680)
         .commands {
             CommandGroup(after: .toolbar) {
                 Button("Scan Again") { store.scan() }.keyboardShortcut("r").disabled(store.phase != .ready)
@@ -19,7 +49,7 @@ struct HeadroomApp: App {
         }
 
         Window("History", id: "history") {
-            HistoryView().environment(store).frame(minWidth: 420, minHeight: 280)
+            HistoryView().environment(store).environment(files).frame(minWidth: 420, minHeight: 280)
         }
         .defaultSize(width: 520, height: 460)
 
@@ -63,6 +93,7 @@ extension Tool {
         case .logs: "doc.text.fill"
         case .temp: "clock.fill"
         case .other: "terminal.fill"
+        case .files: "doc.fill"
         }
     }
     var color: Color {
@@ -75,7 +106,7 @@ extension Tool {
         case .worktrees: .purple
         case .models: .pink
         case .apps: .indigo
-        case .logs, .temp, .other: .gray
+        case .logs, .temp, .other, .files: .gray
         }
     }
 }

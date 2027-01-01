@@ -32,6 +32,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$(git rev-list --count HEAD)</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Headroom measures what’s in this folder so you can see what takes up space.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Headroom measures what’s in this folder so you can see what takes up space.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Headroom measures what’s in this folder so you can see what takes up space.</string>
   <key>NSHumanReadableCopyright</key><string>© 2026 Akdarrah LLC</string>
 </dict></plist>
 PLIST

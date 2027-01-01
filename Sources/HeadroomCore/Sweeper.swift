@@ -73,7 +73,7 @@ public struct Sweeper: Sendable {
     // MARK: Safety
 
     /// Folders that must survive whatever the rules say.
-    private var protected: [String] {
+    var protected: [String] {
         ["", "/Library", "/Documents", "/Desktop", "/Pictures", "/Movies", "/Music", "/Downloads", "/.ssh", "/.gnupg", "/.config",
          "/.claude/projects", "/Library/Keychains", "/Library/Mail", "/Library/Messages", "/Library/Mobile Documents"].map { home + $0 }
     }
@@ -86,19 +86,17 @@ public struct Sweeper: Sendable {
             && !(protected + projectFolders).contains { $0 == path || $0.hasPrefix(path + "/") }
     }
 
-    private var listed: [String] { neverTouch().map { comparable(canonical($0) ?? $0) } }
+    /// On the Never Touch list, inside something on it, or holding something on it.
+    func isListed(_ path: String) -> Bool {
+        let path = comparable(path)
+        return neverTouch().contains { let kept = comparable(canonical($0) ?? $0); return kept.hasPrefix(path) || path.hasPrefix(kept) }
+    }
 
     /// Takes out whatever is on the Never Touch list.
     public func protect(_ original: Item) -> Item {
-        let list = listed
-        /// On the list, inside something on it, or holding something on it.
-        let listed = { (path: String) in
-            let path = comparable(path)
-            return list.contains { $0.hasPrefix(path) || path.hasPrefix($0) }
-        }
-        guard original.blocked == nil, original.candidates.contains(where: listed) else { return original }
+        guard original.blocked == nil, original.candidates.contains(where: isListed) else { return original }
         var item = original
-        item.units.removeAll { listed($0.path) }
+        item.units.removeAll { isListed($0.path) }
         if item.units.isEmpty || item.allOrNothing || item.action != .remove {
             item.units = []; item.blocked = "On your Never Touch list"; item.preselected = false
         } else {

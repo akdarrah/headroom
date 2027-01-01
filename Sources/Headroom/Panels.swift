@@ -34,12 +34,13 @@ struct MenuBarView: View {
 
 struct HistoryView: View {
     @Environment(Store.self) private var store
+    @Environment(FilesStore.self) private var files
     @State private var runs: [History.Run] = []
 
     var body: some View {
         Group {
             if runs.isEmpty {
-                ContentUnavailableView("No History Yet", systemImage: "clock", description: Text("What Headroom deletes is listed here."))
+                ContentUnavailableView("No History Yet", systemImage: "clock", description: Text("What Headroom deletes or moves to the Trash is listed here."))
             } else {
                 List {
                     Section {
@@ -49,14 +50,14 @@ struct HistoryView: View {
                             } label: {
                                 HStack {
                                     Text(run.id, format: .dateTime.weekday().month().day().hour().minute())
-                                    if run.automatic { Text("Automatic").font(.caption).foregroundStyle(.secondary) }
+                                    if run.automatic || run.isTrash { Text(run.automatic ? "Automatic" : "Moved to the Trash").font(.caption).foregroundStyle(.secondary) }
                                     Spacer()
                                     Text(run.removed.size).monospacedDigit().foregroundStyle(.secondary)
                                 }
                             }
                         }
                     } header: {
-                        HStack { Text("Freed so far"); Spacer(); Text(runs.reduce(0) { $0 + $1.removed }.size).monospacedDigit() }
+                        HStack { Text("Freed so far"); Spacer(); Text(runs.filter { !$0.isTrash }.reduce(0) { $0 + $1.removed }.size).monospacedDigit() }
                     }
                 }
                 .listStyle(.inset)
@@ -64,6 +65,7 @@ struct HistoryView: View {
         }
         .onAppear { runs = store.history }
         .onChange(of: store.phase) { if store.phase == .ready { runs = store.history } }
+        .onChange(of: files.results) { runs = store.history }
     }
 
     private func row(_ entry: History.Entry) -> some View {
@@ -73,6 +75,7 @@ struct HistoryView: View {
                 Text(entry.problem ?? entry.tool.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            if files.canPutBack(entry) { Button("Put Back") { files.putBack([entry]) }.controlSize(.small) }
             Text(entry.problem != nil && entry.removed == 0 ? "Skipped" : entry.removed.size).monospacedDigit().foregroundStyle(.secondary)
         }
         .help(entry.location)
