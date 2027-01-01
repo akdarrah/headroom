@@ -89,7 +89,7 @@ func measureTree(_ path: String, now: Date, arrival: Bool = false) -> Measuremen
 struct Output { var status: Int32; var text: String; var error: String }
 
 /// Runs a tool with the PATH a terminal would have. Status -1 means it could not run or timed out.
-func run(_ tool: String, _ arguments: [String], timeout: TimeInterval = 60) -> Output {
+func run(_ tool: String, _ arguments: [String], timeout: TimeInterval = 60, extra: [String: String] = [:]) -> Output {
     let process = Process(), out = Pipe(), err = Pipe()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = [tool] + arguments
@@ -97,7 +97,8 @@ func run(_ tool: String, _ arguments: [String], timeout: TimeInterval = 60) -> O
     env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     env["LC_ALL"] = "en_US.UTF-8"
     env["GIT_OPTIONAL_LOCKS"] = "0"
-    for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "DOCKER_HOST", "DOCKER_CONTEXT"] { env[key] = nil }
+    for key in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "DOCKER_HOST", "DOCKER_CONTEXT", "BUILDX_BUILDER"] { env[key] = nil }
+    env.merge(extra) { $1 }
     if tool == "xcrun", let xcode = xcodeDeveloperDir { env["DEVELOPER_DIR"] = xcode }
     process.environment = env
     process.standardInput = FileHandle.nullDevice

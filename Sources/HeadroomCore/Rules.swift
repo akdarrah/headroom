@@ -44,8 +44,8 @@ enum Rules {
         add(.python, "uv cache", redownload + " Entries used by running tools are kept.", h + "/.cache/uv", depth: 2)
         add(.other, "Go modules", redownload, h + "/go/pkg/mod", configure: whole)
 
-        add(.other, "Dart and Flutter packages", redownload, h + "/.pub-cache/hosted", configure: whole)
-        add(.other, "NuGet packages", redownload, h + "/.nuget/packages", configure: whole)
+        add(.other, "Dart and Flutter packages", "Projects need pub get before they run again.", h + "/.pub-cache/hosted", .review, configure: whole)
+        add(.other, "NuGet packages", "Projects need dotnet restore before they build again.", h + "/.nuget/packages", .review, configure: whole)
         add(.other, "Composer cache", redownload, h + "/.composer/cache", configure: whole)
         add(.other, "Hex packages", redownload, h + "/.hex/packages", configure: whole)
         add(.other, "Cabal packages", redownload, h + "/.cabal/packages", configure: whole)
@@ -93,9 +93,9 @@ enum Rules {
             "puppeteer": (.browsers, "Puppeteer browsers"),
             "Cypress": (.browsers, "Cypress"), "Mozilla": (.browsers, "Firefox cache"),
             "BraveSoftware": (.browsers, "Brave cache"), "Microsoft Edge": (.browsers, "Edge cache"),
-            "org.carthage.CarthageKit": (.xcode, "Carthage cache"), "composer": (.other, "Composer cache"), "deno": (.node, "Deno cache"),
+            "org.carthage.CarthageKit": (.xcode, "Carthage cache"), "composer": (.other, "Composer cache"),
             "golangci-lint": (.other, "golangci-lint cache"), "bazelisk": (.other, "Bazelisk downloads"), "ccache": (.other, "ccache"),
-            "Mozilla.sccache": (.rust, "sccache"), "sccache": (.rust, "sccache"), "Coursier": (.other, "Coursier packages"), "pre-commit": (.python, "pre-commit hooks"),
+            "Mozilla.sccache": (.rust, "sccache"), "sccache": (.rust, "sccache"),
             "Arc": (.browsers, "Arc cache"), "mesa_shader_cache": (.other, "Shader cache"),
             "node": (.node, "Node.js compile cache"), "prisma": (.node, "Prisma engines"),
         ]
@@ -104,7 +104,16 @@ enum Rules {
             for dir in children(base) where isRealFolder(dir) {
                 let name = (dir as NSString).lastPathComponent
                 if name.hasPrefix("com.apple.") || (dir == h + "/.cache/uv") { continue }
-                if name == "JetBrains" {
+                if name == "deno" {
+                    // Scripts' own databases are kept in location_data.
+                    add(.node, "Deno cache", redownload, dir, only: { $0 != "location_data" })
+                } else if name == "Coursier" {
+                    add(.other, "Coursier packages", redownload, dir + "/v1", .review, configure: whole) // the Java it installs lives beside this
+                } else if name == "pre-commit" {
+                    // A run that was cut short leaves the only copy of someone's edits here as a patch.
+                    guard !children(dir).contains(where: { ($0 as NSString).lastPathComponent.hasPrefix("patch") }) else { continue }
+                    add(.python, "pre-commit hooks", "Installed again at the next commit.", dir, .review, configure: whole)
+                } else if name == "JetBrains" {
                     add(.other, "JetBrains caches", "Includes Local History, the editor’s own backups of your code.", dir, .review)
                 } else if name == "Google" {
                     add(.browsers, "Chrome cache", redownload, dir, only: { $0.hasPrefix("Chrome") })
@@ -168,33 +177,47 @@ enum Rules {
 
     /// Languages installed more than once. The newest, the default and any a project asks for are left out.
     private static func versions(home h: String, projects: [String]) -> [Item] {
-        let places: [(tool: Tool, name: String, folder: String, defaults: [String])] = [
-            (.node, "Node.js", h + "/.nvm/versions/node", [h + "/.nvm/alias/default"]),
-            (.node, "Node.js", h + "/.local/share/fnm/node-versions", [h + "/.local/share/fnm/aliases/default/.node-version"]),
-            (.other, "Ruby", h + "/.rbenv/versions", [h + "/.rbenv/version"]),
-            (.python, "Python", h + "/.pyenv/versions", [h + "/.pyenv/version"]),
-            (.rust, "Rust", h + "/.rustup/toolchains", [h + "/.rustup/settings.toml"]),
-        ]
-        let files = [".nvmrc", ".node-version", ".ruby-version", ".python-version", ".tool-versions", "mise.toml", ".mise.toml", "rust-toolchain", "rust-toolchain.toml"]
-        let top = projects.flatMap(children).filter(isRealFolder)
-        let asked = (top + top.flatMap(children).filter(isRealFolder)).flatMap { dir in files.map { dir + "/" + $0 } } + files.map { h + "/" + $0 }
-        func words(_ paths: [String]) -> Set<String> {
-            let text = paths.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.joined(separator: "\n")
-            return Set(text.components(separatedBy: CharacterSet(charactersIn: " \t\r\n\"'=[],#")).filter { !$0.isEmpty }.map(plain))
-        }
+        func text(_ path: String) -> String? { try? String(contentsOfFile: path, encoding: .utf8) }
         func plain(_ version: String) -> String {
             for start in ["ruby-", "python-", "node-", "v"] where version.hasPrefix(start) { return String(version.dropFirst(start.count)) }
             return version
         }
-        let everywhere = words(asked)
+        func words(_ text: String) -> [String] {
+            text.components(separatedBy: CharacterSet(charactersIn: " \t\r\n\"'=[],#")).filter { !$0.isEmpty }.map(plain)
+        }
+        func inside(_ dirs: [String]) -> [String] {
+            dirs.flatMap(children).filter { dir in
+                let name = (dir as NSString).lastPathComponent
+                return isRealFolder(dir) && builds[name] == nil && (!name.hasPrefix(".") || name == ".claude")
+            }
+        }
+        let one = inside(projects), two = inside(one), three = inside(two)
+        let dirs = [h] + projects + one + two + three
+        let nodeFiles = dirs.flatMap { [$0 + "/.nvmrc", $0 + "/.node-version"] }.compactMap(text) + [h + "/.nvm/alias/default"].compactMap(text)
+        let files = [".ruby-version", ".python-version", ".tool-versions", "mise.toml", ".mise.toml", "rust-toolchain", "rust-toolchain.toml", ".venv/pyvenv.cfg", "venv/pyvenv.cfg"]
+        let environments = [h + "/.virtualenvs", h + "/.local/pipx/venvs", h + "/.local/share/pipx/venvs", h + "/Library/Caches/pypoetry/virtualenvs", h + "/.local/share/virtualenvs"]
+        let asked = dirs.flatMap { dir in files.map { dir + "/" + $0 } } + environments.flatMap(children).map { $0 + "/pyvenv.cfg" }
+            + [h + "/.rbenv/version", h + "/.pyenv/version", h + "/.rustup/settings.toml"]
+        let wanted = Set((asked.compactMap(text) + nodeFiles).flatMap(words))
+        // "lts/*" or a name of the user's own could mean any of them, so then no Node is offered.
+        let nodeIsClear = nodeFiles.flatMap { words($0).prefix(1) }.allSatisfy { $0.first?.isNumber == true }
+        let fnm = h + "/.local/share/fnm", fnmDefault = canonical(fnm + "/aliases/default")
+
+        let places: [(tool: Tool, name: String, folder: String)] = [
+            (.node, "Node.js", h + "/.nvm/versions/node"), (.node, "Node.js", fnm + "/node-versions"), (.other, "Ruby", h + "/.rbenv/versions"),
+            (.python, "Python", h + "/.pyenv/versions"), (.rust, "Rust", h + "/.rustup/toolchains"),
+        ]
         return places.flatMap { place -> [Item] in
-            let found = children(place.folder).filter(isRealFolder).sorted { $0.compare($1, options: .numeric) == .orderedAscending }
-            let wanted = everywhere.union(words(place.defaults))
+            if place.tool == .node, !nodeIsClear { return [] }
+            // Names such as jruby-9 or miniconda3 are somebody's special choice.
+            let found = children(place.folder).filter { isRealFolder($0) && (place.tool == .rust || plain(($0 as NSString).lastPathComponent).first?.isNumber == true) }
+                .sorted { $0.compare($1, options: .numeric) == .orderedAscending }
             return found.dropLast().compactMap { folder in
                 let name = plain((folder as NSString).lastPathComponent)
                 // "22" or "stable" asks for 22.4.1 or stable-aarch64-apple-darwin.
                 if wanted.contains(where: { name == $0 || name.hasPrefix($0 + ".") || name.hasPrefix($0 + "-") }) { return nil }
-                return Item(place.tool, "\(place.name) \(name)", "No project Headroom found asks for it. Everything installed into it goes too.", .review, root: place.folder, candidates: [folder])
+                if fnmDefault?.hasPrefix(folder + "/") == true || !children(folder + "/envs").isEmpty { return nil }
+                return Item(place.tool, "\(place.name) \(name)", "No project Headroom checked asks for it. Everything installed into it goes too.", .review, root: place.folder, candidates: [folder])
             }
         }
     }
@@ -284,7 +307,10 @@ enum Rules {
         ".svelte-kit": Build(tool: .node, tier: .safe, detail: "SvelteKit build output.", proof: beside("package.json")),
         ".nuxt": Build(tool: .node, tier: .safe, detail: "Nuxt build output.", proof: beside("package.json")),
         ".angular": Build(tool: .node, tier: .safe, detail: "Angular cache.", proof: beside("angular.json")),
-        ".dart_tool": Build(tool: .other, tier: .safe, detail: "Dart build cache.", proof: beside("pubspec.yaml")),
+        ".dart_tool": Build(tool: .other, tier: .review, detail: "Dart build cache. The project needs pub get before it runs again.") { folder, parent in
+            // Test databases and a signed-in browser can live in here.
+            exists(parent + "/pubspec.yaml") && !exists(folder + "/sqflite_common_ffi") && !exists(folder + "/chrome-device")
+        },
         ".zig-cache": Build(tool: .other, tier: .safe, detail: "Zig build cache.", proof: beside("build.zig")),
         "_build": Build(tool: .other, tier: .safe, detail: "Elixir build output.", proof: beside("mix.exs")),
         ".mypy_cache": Build(tool: .python, tier: .safe, detail: "mypy cache.") { folder, _ in exists(folder + "/CACHEDIR.TAG") },

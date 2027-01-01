@@ -7,12 +7,13 @@ final class MCP {
     private var map: Node?
     init(sweeper: Sweeper) { self.sweeper = sweeper }
 
+    private static let again = ["type": "boolean", "description": "Measure the disk again instead of using the last map. Use it after files were deleted."]
     private static let tools: [(name: String, about: String, input: [String: [String: String]])] = [
         ("scan", "What Headroom could clear: caches, build output, logs, simulators, worktrees, models and more. tier 'safe' can be recreated; 'review' loses something, explained in detail. blocked says why an item can't go now. Takes about a minute.", [:]),
         ("disk_map", "The biggest things in a folder, or on the whole disk. The first call takes a minute or two.",
-         ["path": ["type": "string", "description": "Folder to look in. Leave out for the whole disk."], "refresh": ["type": "boolean", "description": "Measure again instead of using the last map."]]),
-        ("large_files", "The user's own files over 50 MB, largest first.", ["limit": ["type": "integer", "description": "How many, 50 by default."]]),
-        ("duplicates", "The user's own files over 5 MB with identical contents. Can take several minutes.", [:]),
+         ["path": ["type": "string", "description": "Folder to look in. Leave out for the whole disk."], "refresh": again]),
+        ("large_files", "The user's own files over 50 MB, largest first.", ["limit": ["type": "integer", "description": "How many, 50 by default."], "refresh": again]),
+        ("duplicates", "The user's own files over 5 MB with identical contents. Can take several minutes.", ["refresh": again]),
         ("apps", "Installed apps with the files each keeps, and files left behind by apps that are gone.", [:]),
         ("history", "What Headroom has deleted or moved to the Trash, newest first.", [:]),
     ]
@@ -50,6 +51,7 @@ final class MCP {
     }
 
     private func call(_ name: String, _ input: [String: Any]) async -> (Any, failed: Bool) {
+        let refresh = input["refresh"] as? Bool ?? false
         switch name {
         case "scan":
             let results = Results()
@@ -61,15 +63,15 @@ final class MCP {
                           "detail": item.detail, "warning": item.warning as Any?, "blocked": item.blocked as Any?, "lastUsed": item.lastUsed.map(day)].compactMapValues { $0 }
                      }] as [String: Any], false)
         case "disk_map":
-            let map = await measured(again: input["refresh"] as? Bool ?? false)
+            let map = await measured(again: refresh)
             let path = (input["path"] as? String).map { ($0 as NSString).expandingTildeInPath } ?? map.path
             guard let node = map.find(path) else { return (["error": "Nothing over 5 MB there"], true) }
             return (["path": node.path, "size": size(node.size), "smallerOrUnreadable": size(node.rest), "fullDiskAccess": Sweeper.hasFullAccess, "inside": node.children.prefix(100).map(row)] as [String: Any], false)
         case "large_files":
-            let files = await measured().largeFiles(atLeast: 50_000_000, in: sweeper).sorted { $0.size > $1.size }
+            let files = await measured(again: refresh).largeFiles(atLeast: 50_000_000, in: sweeper).sorted { $0.size > $1.size }
             return (["count": files.count, "files": files.prefix(max(input["limit"] as? Int ?? 50, 1)).map(row)] as [String: Any], false)
         case "duplicates":
-            let groups = await sweeper.duplicates(in: measured())
+            let groups = await sweeper.duplicates(in: measured(again: refresh))
             return (["groups": groups.prefix(100).map { ["extra": size($0.extra), "files": $0.files.map(\.path)] as [String: Any] }], false)
         case "apps":
             let apps = Apps()

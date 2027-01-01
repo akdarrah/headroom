@@ -283,9 +283,10 @@ public struct Sweeper: Sendable {
         case .simulator(let udid): return result(run("xcrun", ["simctl", "delete", udid], timeout: 300))
         case .runtime(let id): return result(run("xcrun", ["simctl", "runtime", "delete", id], timeout: 300))
         case .docker(let kind):
-            // Another Docker could have been chosen since the check.
-            guard Machines.dockerIsLocal() else { return Outcome(item: item, removed: 0, problem: "Docker points at another computer") }
-            return result(run("docker", [kind, "prune", "--all", "--force"], timeout: 600))
+            let out = Machines.docker([kind, "prune", "--all", "--force", "--filter", "until=24h"], timeout: 600)
+            guard out?.status == 0 else { return result(out ?? Output(status: -1, text: "", error: "Docker isn’t running on this Mac")) }
+            // Some of it was too new to go, so ask what is left.
+            return Outcome(item: item, removed: max(item.size - (Machines.dockerSize(kind) ?? 0), 0))
         case .colima: return result(run("colima", ["delete", "--data", "--force"], timeout: 300))
         case .remove:
             var removed: Int64 = 0, problem: String?

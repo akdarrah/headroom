@@ -18,9 +18,10 @@ enum Machines {
             item.action = .runtime(id: runtime.identifier)
             return item
         }
-        for (kind, type) in dockerTypes where (dockerUsage()?[type] ?? 0) > 0 {
+        let usage = exists("/usr/local/bin/docker") || exists("/opt/homebrew/bin/docker") ? dockerUsage() ?? [:] : [:]
+        for (kind, type) in dockerTypes where (usage[type] ?? 0) > 0 {
             var item = Item(id: "docker-" + kind, .containers, kind == "builder" ? "Docker build cache" : "Unused Docker images",
-                            kind == "builder" ? "The next build of each image takes longer." : "No container uses them. Images you built and never pushed must be built again.",
+                            kind == "builder" ? "The next build of each image takes longer. Anything used in the last day is kept." : "No container uses them. Images made in the last day are kept. Images you built and never pushed must be built again.",
                             .review, root: "/", candidates: [])
             item.action = .docker(kind)
             items.append(item)
@@ -50,7 +51,7 @@ enum Machines {
             else if let devices = simulators() { if devices.contains(where: { $0.state != "Shutdown" }) { item.blocked = "A simulator is running" } }
             else { item.blocked = "Couldn’t check for running simulators" }
         case .docker(let kind):
-            guard let type = dockerTypes[kind], let size = dockerUsage()?[type] else { item.blocked = "Docker isn’t answering"; return item }
+            guard let size = dockerSize(kind) else { item.blocked = "Docker isn’t answering"; return item }
             item.size = size
             if !busy.reliable { item.blocked = "Couldn’t check whether it’s in use" }
             return item
@@ -73,17 +74,19 @@ enum Machines {
 
     private static let dockerTypes = ["builder": "Build Cache", "image": "Images"]
 
-    /// Only ever this Mac's Docker, never one on a server.
-    static func dockerIsLocal() -> Bool {
-        run("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], timeout: 10).text.hasPrefix("unix://")
+    /// Runs Docker against this Mac's own socket, pinned so neither another context nor a remote builder can step in. Nil when it points elsewhere.
+    static func docker(_ arguments: [String], timeout: TimeInterval = 30) -> Output? {
+        let host = run("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], timeout: 10).text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard host.hasPrefix("unix://") else { return nil }
+        return run("docker", arguments, timeout: timeout, extra: ["DOCKER_HOST": host, "BUILDX_BUILDER": "default"])
     }
 
     /// What Docker says it could free, by type. Nil when it isn't running.
     static func dockerUsage() -> [String: Int64]? {
-        guard dockerIsLocal() else { return nil }
-        let out = run("docker", ["system", "df", "--format", "{{json .}}"], timeout: 30)
-        return out.status == 0 ? dockerUsage(out.text) : nil
+        guard let out = docker(["system", "df", "--format", "{{json .}}"]), out.status == 0 else { return nil }
+        return dockerUsage(out.text)
     }
+    static func dockerSize(_ kind: String) -> Int64? { dockerTypes[kind].flatMap { dockerUsage()?[$0] } }
     static func dockerUsage(_ text: String) -> [String: Int64] {
         struct Row: Decodable { var Reclaimable, `Type`: String }
         var sizes: [String: Int64] = [:]

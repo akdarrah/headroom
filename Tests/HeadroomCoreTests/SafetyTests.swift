@@ -357,10 +357,34 @@ final class MoreRulesTests: XCTestCase {
         try base.write("Developer/web/package.json"); try base.write("Developer/web/.svelte-kit/out"); try base.write("Developer/ex/_build/out")
         for dir in ["Library", ".m2", ".nuget", ".ivy2", "Developer"] { base.age(dir) }
         let items = await base.scan(base.scanner()), tiers = Dictionary(uniqueKeysWithValues: items.map { ($0.title, $0.tier) })
-        XCTAssertEqual(tiers, ["Archive: App 1": .review, "abc": .review, "Maven packages": .review, "Ivy cache": .review, "NuGet packages": .safe, "web/.svelte-kit": .safe])
+        XCTAssertEqual(tiers, ["Archive: App 1": .review, "abc": .review, "Maven packages": .review, "Ivy cache": .review, "NuGet packages": .review, "web/.svelte-kit": .safe])
         _ = await base.scanner().clean(items) { _ in }
         XCTAssertTrue(base.there(".m2/settings.xml") && base.there(".ivy2/.credentials") && base.there("Developer/ex/_build/out"))
         XCTAssertFalse(base.there(".m2/repository/a") || base.there("Developer/web/.svelte-kit"))
+    }
+
+    func testUnclearVersionsAreNotOffered() async throws {
+        for v in ["v18.1.0", "v20.2.0", "v22.3.0"] { try base.write(".nvm/versions/node/\(v)/bin/node") }
+        try base.write(".nvm/alias/default", "lts/*\n")
+        for v in ["3.9.1", "3.10.1", "3.11.1", "3.12.1", "3.13.1", "miniconda3-latest"] { try base.write(".pyenv/versions/\(v)/bin/python") }
+        try base.write(".pyenv/versions/3.9.1/envs/work/x"); try base.write("Developer/api/.venv/pyvenv.cfg", "home = /x\nversion = 3.10.1\n")
+        try base.write("Developer/.python-version", "3.11\n")
+        for dir in [".nvm", ".pyenv", "Developer"] { base.age(dir) }
+        let items = await base.scan(base.scanner())
+        XCTAssertEqual(items.filter { $0.title.contains(" 3.") || $0.title.hasPrefix("Node.js ") || $0.title.contains("conda") }.map(\.title), ["Python 3.12.1"])
+    }
+
+    func testCachesThatHoldTheUsersOwnThings() async throws {
+        try base.write("Library/Caches/deno/location_data/a/kv.sqlite3"); try base.write("Library/Caches/deno/npm/x")
+        try base.write(".cache/pre-commit/patch1700000000-1"); try base.write(".cache/pre-commit/repoabc/x")
+        try base.write("Library/Caches/Coursier/arc/jdk/bin/java"); try base.write("Library/Caches/Coursier/v1/x")
+        try base.write("Developer/app/pubspec.yaml"); try base.write("Developer/app/.dart_tool/chrome-device/Default/Cookies")
+        for dir in ["Library", ".cache", "Developer"] { base.age(dir) }
+        let s = base.scanner(), items = await base.scan(s)
+        XCTAssertEqual(Set(items.map(\.title)), ["Deno cache", "Coursier packages"])
+        _ = await s.clean(items) { _ in }
+        for path in ["Library/Caches/deno/location_data/a/kv.sqlite3", ".cache/pre-commit/patch1700000000-1", "Library/Caches/Coursier/arc/jdk/bin/java"] { XCTAssertTrue(base.there(path), path) }
+        XCTAssertFalse(base.there("Library/Caches/deno/npm") || base.there("Library/Caches/Coursier/v1/x"))
     }
 
     func testReadsDockersSizes() {

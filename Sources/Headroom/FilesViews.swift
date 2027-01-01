@@ -156,6 +156,7 @@ struct LargeFilesView: View {
                     Text(sorted.reduce(0) { $0 + $1.size }.size).foregroundStyle(.secondary).monospacedDigit()
                     Spacer()
                     Picker("Show", selection: $kind) { ForEach(Kind.allCases, id: \.self) { Text($0.rawValue) } }.labelsHidden().fixedSize()
+                        .onChange(of: kind) { files.picked = [] } // nothing picked may be out of sight
                     Picker("Sort by", selection: $order) { ForEach(Order.allCases, id: \.self) { Text($0.rawValue) } }.pickerStyle(.segmented).fixedSize()
                 }
                 .padding(.horizontal, 16).padding(.vertical, 9)
