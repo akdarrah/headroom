@@ -11,7 +11,7 @@ let results = Results()
 // Inside the app bundle the app's settings are already the standard ones.
 let app = "com.akdarrah.headroom"
 let defaults = Bundle.main.bundleIdentifier == app ? UserDefaults.standard : UserDefaults(suiteName: app)
-await Sweeper(projectFolders: defaults?.stringArray(forKey: "projectFolders") ?? []).scan { results.add($0) }
+await Sweeper(projectFolders: defaults?.stringArray(forKey: "projectFolders") ?? [], neverTouch: defaults?.stringArray(forKey: "neverTouch") ?? []).scan { results.add($0) }
 let items = results.sorted
 if CommandLine.arguments.contains("--json") {
     let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]; encoder.dateEncodingStrategy = .iso8601

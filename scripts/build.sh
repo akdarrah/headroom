@@ -7,6 +7,8 @@ if ! xcodebuild -version >/dev/null 2>&1; then
 fi
 VERSION=1.0.0
 APP=dist/Headroom.app
+# A test copy with its own ID has its own settings, so it can't switch anything on in the real app.
+ID="${HEADROOM_ID:-com.akdarrah.headroom}"
 swift build -c release --arch arm64 --arch x86_64
 BIN=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -21,7 +23,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>com.akdarrah.headroom</string>
+  <key>CFBundleIdentifier</key><string>$ID</string>
   <key>CFBundleName</key><string>Headroom</string>
   <key>CFBundleExecutable</key><string>Headroom</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

@@ -62,6 +62,8 @@ public struct Item: Codable, Identifiable, Sendable {
         self.root = root; self.candidates = candidates
     }
 
+    /// The one folder this item is about, when there is only one.
+    public var folder: String? { candidates.count == 1 && action != .colima ? candidates[0] : nil }
     public var location: String { candidates.count == 1 ? candidates[0] : root }
 }
 
