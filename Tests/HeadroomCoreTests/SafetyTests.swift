@@ -356,8 +356,9 @@ final class AutomaticTests: XCTestCase {
         XCTAssertEqual(before.filter(\.unattended).count, 1)
         // At, above and inside the build folder, and through a symlink.
         try FileManager.default.createSymbolicLink(atPath: base.home + "/link", withDestinationPath: base.home + "/Developer/app")
-        for path in ["Developer/app/target", "Developer/app", "Developer/app/target/debug/app", "link"] {
-            var s = Sweeper(home: base.home, neverTouch: [base.home + "/" + path], system: false)
+        for path in ["Developer/app/target", "Developer/app", "Developer/app/target/debug/app", "link", "/"] {
+            let full = path == "/" ? path : base.home + "/" + path
+            var s = Sweeper(home: base.home, neverTouch: { [full] }, system: false)
             s.smallest = 0; s.snapshot = { Busy(paths: []) }
             let items = await base.scan(s)
             XCTAssertEqual(items.map(\.blocked), ["On your Never Touch list"], path)
@@ -365,17 +366,39 @@ final class AutomaticTests: XCTestCase {
             XCTAssertEqual(done.map(\.problem), ["On your Never Touch list"], path)
             XCTAssertTrue(base.there("Developer/app/target/debug/app"))
         }
-        let other = Sweeper(home: base.home, neverTouch: [base.home + "/Developer/ap"], system: false)
+        let other = Sweeper(home: base.home, neverTouch: { [home = base.home] in [home + "/Developer/ap"] }, system: false)
         XCTAssertNil(other.protect(before[0]).blocked, "a name that merely starts the same is not listed")
     }
 
     func testNeverTouchKeepsOnePartOfAnItem() throws {
-        let s = Sweeper(home: base.home, neverTouch: [base.home + "/c/a"], system: false)
+        let s = Sweeper(home: base.home, neverTouch: { [home = base.home] in [home + "/c/a"] }, system: false)
         var item = Item(.apps, "t", "", .safe, root: base.home + "/c", candidates: [base.home + "/c/a", base.home + "/c/b"])
         item.units = [Unit(path: base.home + "/c/a", size: 5), Unit(path: base.home + "/c/b", size: 7)]; item.size = 12
         XCTAssertEqual(s.protect(item).units.map(\.size), [7]); XCTAssertEqual(s.protect(item).size, 7)
         item.allOrNothing = true
         XCTAssertNotNil(s.protect(item).blocked)
+    }
+
+    func testNeverTouchKnowsTheTemporaryFolderByEitherName() {
+        for listed in ["/tmp", "/private/tmp", "/private", "/tmp/a"] {
+            for path in ["/tmp/a", "/private/tmp/a"] {
+                let item = Item(.temp, "t", "", .safe, root: "/tmp", candidates: [path])
+                XCTAssertNotNil(Sweeper(home: base.home, neverTouch: { [listed] }, system: false).protect(item).blocked, "\(listed) \(path)")
+            }
+        }
+    }
+
+    func testChangesDuringACleanCountAtOnce() async throws {
+        try base.rustProject("Developer/a"); try base.rustProject("Developer/b"); base.age("Developer/a/target"); base.age("Developer/b/target")
+        final class List: @unchecked Sendable { var paths: [String] = []; var checks = 0 }
+        let list = List(), both = base.home + "/Developer"
+        var s = Sweeper(home: base.home, neverTouch: { list.paths }, system: false)
+        s.smallest = 0; s.snapshot = { Busy(paths: []) }
+        let items = await base.scan(s); XCTAssertEqual(items.count, 2)
+        let stopped = await s.clean(items, wanted: { false }) { _ in }
+        XCTAssertTrue(stopped.isEmpty)
+        let done = await s.clean(items, wanted: { list.checks += 1; if list.checks == 2 { list.paths = [both] }; return true }) { _ in }
+        XCTAssertEqual(done.map(\.problem), [nil, "On your Never Touch list"])
     }
 
     func testGoalPicksOldestFirstAndStops() {
@@ -406,6 +429,7 @@ final class AutomaticTests: XCTestCase {
         XCTAssertEqual(runs.map(\.automatic), [false, true])
         XCTAssertEqual(runs.map(\.removed), [0, items[0].size])
         XCTAssertEqual(runs[1].entries[0].location, base.home + "/Developer/app/target")
+        XCTAssertEqual(runs[1].entries[0].paths, [base.home + "/Developer/app/target"])
         s.history.trim(over: 10)
         XCTAssertEqual(s.history.runs().map(\.automatic), [false])
     }

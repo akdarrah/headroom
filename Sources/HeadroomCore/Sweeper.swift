@@ -3,8 +3,8 @@ import Foundation
 public struct Sweeper: Sendable {
     public let home: String
     let projectFolders: [String]
-    /// Paths the user never wants touched, nor anything above or inside them.
-    let neverTouch: [String]
+    /// Paths the user never wants touched, nor anything above or inside them. Asked each time, so a change counts at once.
+    let neverTouch: @Sendable () -> [String]
     public var history: History { History(home: home) }
     /// False when pointed at a test home: skip everything that lives outside it.
     let system: Bool
@@ -14,14 +14,14 @@ public struct Sweeper: Sendable {
     static let smallest: Int64 = 10_000_000
     var smallest = Sweeper.smallest
 
-    public init(projectFolders extra: [String] = [], neverTouch: [String] = []) {
+    public init(projectFolders extra: [String] = [], neverTouch: @escaping @Sendable () -> [String] = { [] }) {
         let override = ProcessInfo.processInfo.environment["HEADROOM_HOME"]
         self.init(home: override ?? NSHomeDirectory(), extra: extra, neverTouch: neverTouch, system: override == nil)
     }
 
-    init(home: String, extra: [String] = [], neverTouch: [String] = [], system: Bool) {
+    init(home: String, extra: [String] = [], neverTouch: @escaping @Sendable () -> [String] = { [] }, system: Bool) {
         let home = canonical(home) ?? home
-        self.neverTouch = neverTouch.map { shortened(canonical($0) ?? $0) }
+        self.neverTouch = neverTouch
         self.home = home
         self.system = system
         var folders: [String] = []
@@ -86,11 +86,15 @@ public struct Sweeper: Sendable {
             && !(protected + projectFolders).contains { $0 == path || $0.hasPrefix(path + "/") }
     }
 
+    private var listed: [String] { neverTouch().map { comparable(canonical($0) ?? $0) } }
+
     /// Takes out whatever is on the Never Touch list.
     public func protect(_ original: Item) -> Item {
+        let list = listed
+        /// On the list, inside something on it, or holding something on it.
         let listed = { (path: String) in
-            let path = shortened(path)
-            return neverTouch.contains { $0 == path || $0.hasPrefix(path + "/") || path.hasPrefix($0 + "/") }
+            let path = comparable(path)
+            return list.contains { $0.hasPrefix(path) || path.hasPrefix($0) }
         }
         guard original.blocked == nil, original.candidates.contains(where: listed) else { return original }
         var item = original
@@ -230,8 +234,9 @@ public struct Sweeper: Sendable {
         public var problem: String?
     }
 
-    /// Checks every item again, then deletes what still passes.
-    public func clean(_ items: [Item], automatic: Bool = false, progress: @escaping @Sendable (Item) -> Void) async -> [Outcome] {
+    /// Checks every item again, then deletes what still passes. Stops early once `wanted` says no.
+    public func clean(_ items: [Item], automatic: Bool = false, wanted: @Sendable () async -> Bool = { true },
+                      progress: @escaping @Sendable (Item) -> Void) async -> [Outcome] {
         // Worktrees go first: deleting a build folder inside one would make it look recently changed.
         let isWorktree: (Item) -> Bool = { if case .worktree = $0.action { return true } else { return false } }
         let ordered = items.filter(isWorktree) + items.filter { !isWorktree($0) }
@@ -242,9 +247,11 @@ public struct Sweeper: Sendable {
         func finish(_ outcome: Outcome) {
             outcomes.append(outcome)
             let item = outcome.item
-            history.add(.init(run: run, automatic: automatic, tool: item.tool, title: item.title, location: item.location, removed: outcome.removed, problem: outcome.problem))
+            history.add(.init(run: run, automatic: automatic, tool: item.tool, title: item.title, location: item.location, removed: outcome.removed, problem: outcome.problem,
+                              paths: outcome.removed > 0 ? item.units.prefix(200).map(\.path) : nil))
         }
         for item in ordered {
+            guard await wanted() else { break }
             progress(item)
             // A long clean must notice programs that start partway through.
             if Date().timeIntervalSince(checked) > 5 { busy = snapshot?() ?? Busy.snapshot(home: home); checked = Date() }

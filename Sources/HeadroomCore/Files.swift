@@ -14,6 +14,12 @@ func shortened(_ text: String) -> String {
     ["tmp", "var", "etc"].reduce(text) { $0.replacingOccurrences(of: "/private/\($1)/", with: "/\($1)/") }
 }
 
+/// Ready for comparing by prefix: links into /private resolved, and a slash at the end so /a/b is not inside /a/bc.
+func comparable(_ path: String) -> String {
+    let path = path.hasSuffix("/") ? path : path + "/"
+    return ["/tmp/", "/var/", "/etc/"].contains(where: path.hasPrefix) ? "/private" + path : path
+}
+
 func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
 
 func children(_ dir: String) -> [String] {

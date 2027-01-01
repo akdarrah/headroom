@@ -86,7 +86,6 @@ struct SettingsView: View {
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @AppStorage("automatic") private var automatic = Schedule.never.rawValue
     @State private var folders = UserDefaults.standard.stringArray(forKey: "projectFolders") ?? []
-    @State private var neverTouch = UserDefaults.standard.stringArray(forKey: "neverTouch") ?? []
     @State private var choosingNeverTouch = false
     @State private var problem: String?
     @State private var choosing = false
@@ -123,9 +122,9 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                ForEach(neverTouch, id: \.self) { folder in
+                ForEach(store.kept, id: \.self) { folder in
                     LabeledContent((folder as NSString).abbreviatingWithTildeInPath) {
-                        Button("Remove", systemImage: "minus.circle") { saveNeverTouch(neverTouch.filter { $0 != folder }) }
+                        Button("Remove", systemImage: "minus.circle") { store.allow(folder) }
                             .labelStyle(.iconOnly).buttonStyle(.borderless)
                     }
                 }
@@ -133,7 +132,7 @@ struct SettingsView: View {
                     .fileImporter(isPresented: $choosingNeverTouch, allowedContentTypes: [.folder]) { result in
                         guard let path = try? result.get().path(percentEncoded: false) else { return }
                         let clean = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
-                        if !neverTouch.contains(clean) { saveNeverTouch(neverTouch + [clean]) }
+                        store.neverTouch(clean)
                     }
             } header: { Text("Never Touch") } footer: {
                 Text("Headroom leaves these folders and everything in them alone.").font(.caption).foregroundStyle(.secondary)
@@ -150,7 +149,6 @@ struct SettingsView: View {
                 Text("Headroom already looks in common places such as ~/Developer, ~/Projects and ~/Code.").font(.caption).foregroundStyle(.secondary)
             }
         }
-        .onAppear { neverTouch = UserDefaults.standard.stringArray(forKey: "neverTouch") ?? [] } // the list's own menu adds to it too
         .formStyle(.grouped).frame(width: 440).fixedSize(horizontal: false, vertical: true)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             guard let path = try? result.get().path(percentEncoded: false) else { return }
@@ -159,12 +157,6 @@ struct SettingsView: View {
             if !folders.contains(clean) { save(folders + [clean]) }
         }
         .alert("That didn’t work", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) {} message: { Text(problem ?? "") }
-    }
-
-    private func saveNeverTouch(_ new: [String]) {
-        neverTouch = new
-        UserDefaults.standard.set(new, forKey: "neverTouch")
-        store.scan()
     }
 
     private func save(_ new: [String]) {
