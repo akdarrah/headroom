@@ -17,7 +17,8 @@ struct Busy: Sendable {
 
     static var broken: Busy { var b = Busy(paths: []); b.reliable = false; return b }
 
-    static func snapshot(home: String) -> Busy {
+    /// With `onlyPrograms`, a command-line shortcut or login item that points at something does not count as using it.
+    static func snapshot(home: String, onlyPrograms: Bool = false) -> Busy {
         var open = Output(status: -1, text: "", error: ""), ps = open
         DispatchQueue.concurrentPerform(iterations: 2) { i in
             // lsof exits 1 for harmless warnings, so judge it by its output.
@@ -38,14 +39,14 @@ struct Busy: Sendable {
             }
         }
         let working = open.status != -1 && !paths.isEmpty && ps.status == 0
-        for bin in [home + "/.local/bin", home + "/bin", home + "/.cargo/bin", "/usr/local/bin", "/opt/homebrew/bin"] {
+        for bin in [home + "/.local/bin", home + "/bin", home + "/.cargo/bin", "/usr/local/bin", "/opt/homebrew/bin"] where !onlyPrograms {
             for link in children(bin) where (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) != nil {
                 if let target = canonical(link) { paths.append(target) }
             }
         }
         var agents = ""
         let launchers = [home + "/Library/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons"].flatMap(children)
-        for plist in launchers where plist.hasSuffix(".plist") {
+        for plist in launchers where !onlyPrograms && plist.hasSuffix(".plist") {
             if let data = FileManager.default.contents(atPath: plist),
                let object = try? PropertyListSerialization.propertyList(from: data, format: nil) { agents += "\n" + strings(in: object).joined(separator: "\n") }
         }

@@ -3,13 +3,15 @@ import SwiftUI
 
 struct RootView: View {
     enum Page: String, CaseIterable, Identifiable {
-        case cleanUp = "Clean Up", diskMap = "Disk Map", largeFiles = "Large Files"
+        case cleanUp = "Clean Up", diskMap = "Disk Map", largeFiles = "Large Files", duplicates = "Duplicates", apps = "Apps"
         var id: Self { self }
         var symbol: String {
             switch self {
             case .cleanUp: "sparkles"
             case .diskMap: "square.split.2x2"
             case .largeFiles: "doc"
+            case .duplicates: "doc.on.doc"
+            case .apps: "app.dashed"
             }
         }
     }
@@ -24,6 +26,8 @@ struct RootView: View {
             case .cleanUp: MainView()
             case .diskMap: DiskMapView()
             case .largeFiles: LargeFilesView()
+            case .duplicates: DuplicatesView()
+            case .apps: AppsView()
             }
         }
         .navigationTitle(page.rawValue)
@@ -36,6 +40,16 @@ struct HeadroomApp: App {
     @State private var store = Store()
     @State private var files = FilesStore()
     @AppStorage("showInMenuBar") private var showInMenuBar = true
+    @AppStorage("page") private var page = RootView.Page.cleanUp
+
+    private func scan() {
+        switch page {
+        case .cleanUp: store.scan()
+        case .diskMap, .largeFiles: files.scan()
+        case .duplicates: files.findDuplicates()
+        case .apps: files.findApps()
+        }
+    }
 
     var body: some Scene {
         Window("Headroom", id: "main") {
@@ -44,7 +58,7 @@ struct HeadroomApp: App {
         .defaultSize(width: 920, height: 680)
         .commands {
             CommandGroup(after: .toolbar) {
-                Button("Scan Again") { store.scan() }.keyboardShortcut("r").disabled(store.phase != .ready)
+                Button("Scan Again") { scan() }.keyboardShortcut("r").disabled(page == .cleanUp ? store.phase != .ready : files.phase != .ready)
             }
         }
 

@@ -285,7 +285,7 @@ public struct Sweeper: Sendable {
         case .colima: return result(run("colima", ["delete", "--data", "--force"], timeout: 300))
         case .remove:
             var removed: Int64 = 0, problem: String?
-            for unit in item.units where isAllowed(unit.path, below: item.root) {
+            for unit in item.units where isAllowed(unit.path, below: item.root) && !isListed(unit.path) {
                 do { try FileManager.default.removeItem(atPath: unit.path); removed += unit.size } catch {
                     // Go's module cache is read-only. -P keeps chmod from following symlinks.
                     _ = run("chmod", ["-RP", "u+w", unit.path], timeout: 300)
