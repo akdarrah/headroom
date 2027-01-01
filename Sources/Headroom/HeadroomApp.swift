@@ -63,6 +63,7 @@ extension Tool {
         case .logs: "doc.text.fill"
         case .temp: "clock.fill"
         case .other: "terminal.fill"
+        case .files: "doc.fill"
         }
     }
     var color: Color {
@@ -75,7 +76,7 @@ extension Tool {
         case .worktrees: .purple
         case .models: .pink
         case .apps: .indigo
-        case .logs, .temp, .other: .gray
+        case .logs, .temp, .other, .files: .gray
         }
     }
 }
