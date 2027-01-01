@@ -192,7 +192,8 @@ enum Rules {
             }
         }
         let one = inside(projects), two = inside(one), three = inside(two)
-        let dirs = [h] + projects + one + two + three
+        let worktrees = (one + two).flatMap { children($0 + "/.claude/worktrees") }.filter(isRealFolder)
+        let dirs = [h] + projects + one + two + three + worktrees
         let nodeFiles = dirs.flatMap { [$0 + "/.nvmrc", $0 + "/.node-version"] }.compactMap(text) + [h + "/.nvm/alias/default"].compactMap(text)
         let files = [".ruby-version", ".python-version", ".tool-versions", "mise.toml", ".mise.toml", "rust-toolchain", "rust-toolchain.toml", ".venv/pyvenv.cfg", "venv/pyvenv.cfg"]
         let environments = [h + "/.virtualenvs", h + "/.local/pipx/venvs", h + "/.local/share/pipx/venvs", h + "/Library/Caches/pypoetry/virtualenvs", h + "/.local/share/virtualenvs"]
@@ -214,8 +215,8 @@ enum Rules {
                 .sorted { $0.compare($1, options: .numeric) == .orderedAscending }
             return found.dropLast().compactMap { folder in
                 let name = plain((folder as NSString).lastPathComponent)
-                // "22" or "stable" asks for 22.4.1 or stable-aarch64-apple-darwin.
-                if wanted.contains(where: { name == $0 || name.hasPrefix($0 + ".") || name.hasPrefix($0 + "-") }) { return nil }
+                // "22" or "stable" asks for 22.4.1 or stable-aarch64-apple-darwin. virtualenv writes 3.11.4 as 3.11.4.final.0.
+                if wanted.contains(where: { name == $0 || name.hasPrefix($0 + ".") || name.hasPrefix($0 + "-") || $0.hasPrefix(name + ".") }) { return nil }
                 if fnmDefault?.hasPrefix(folder + "/") == true || !children(folder + "/envs").isEmpty { return nil }
                 return Item(place.tool, "\(place.name) \(name)", "No project Headroom checked asks for it. Everything installed into it goes too.", .review, root: place.folder, candidates: [folder])
             }

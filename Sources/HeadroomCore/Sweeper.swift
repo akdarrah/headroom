@@ -286,7 +286,8 @@ public struct Sweeper: Sendable {
             let out = Machines.docker([kind, "prune", "--all", "--force", "--filter", "until=24h"], timeout: 600)
             guard out?.status == 0 else { return result(out ?? Output(status: -1, text: "", error: "Docker isn’t running on this Mac")) }
             // Some of it was too new to go, so ask what is left.
-            return Outcome(item: item, removed: max(item.size - (Machines.dockerSize(kind) ?? 0), 0))
+            let removed = max(item.size - (Machines.dockerSize(kind) ?? 0), 0)
+            return Outcome(item: item, removed: removed, problem: removed == 0 ? "Made or used in the last day" : nil)
         case .colima: return result(run("colima", ["delete", "--data", "--force"], timeout: 300))
         case .remove:
             var removed: Int64 = 0, problem: String?

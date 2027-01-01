@@ -366,9 +366,10 @@ final class MoreRulesTests: XCTestCase {
     func testUnclearVersionsAreNotOffered() async throws {
         for v in ["v18.1.0", "v20.2.0", "v22.3.0"] { try base.write(".nvm/versions/node/\(v)/bin/node") }
         try base.write(".nvm/alias/default", "lts/*\n")
-        for v in ["3.9.1", "3.10.1", "3.11.1", "3.12.1", "3.13.1", "miniconda3-latest"] { try base.write(".pyenv/versions/\(v)/bin/python") }
+        for v in ["3.9.1", "3.10.1", "3.11.1", "3.12.1", "3.12.5", "3.13.1", "miniconda3-latest"] { try base.write(".pyenv/versions/\(v)/bin/python") }
         try base.write(".pyenv/versions/3.9.1/envs/work/x"); try base.write("Developer/api/.venv/pyvenv.cfg", "home = /x\nversion = 3.10.1\n")
         try base.write("Developer/.python-version", "3.11\n")
+        try base.write("Library/Caches/pypoetry/virtualenvs/api-x/pyvenv.cfg", "version_info = 3.12.5.final.0\n")
         for dir in [".nvm", ".pyenv", "Developer"] { base.age(dir) }
         let items = await base.scan(base.scanner())
         XCTAssertEqual(items.filter { $0.title.contains(" 3.") || $0.title.hasPrefix("Node.js ") || $0.title.contains("conda") }.map(\.title), ["Python 3.12.1"])

@@ -57,10 +57,21 @@ final class FilesStore {
         Task { await listApps(); finish() }
     }
 
+    /// Every list already on show.
+    private func refresh() {
+        guard phase == .ready else { scanAgain = true; return }
+        begin()
+        Task {
+            if apps != nil { await listApps() }
+            if map != nil { await measure() }
+            finish()
+        }
+    }
+
     private func begin() { phase = .scanning(0); picked = []; results = [] }
     private func finish() {
         phase = .ready
-        if scanAgain { scanAgain = false; scan() }
+        if scanAgain { scanAgain = false; refresh() }
     }
 
     private func measure() async {
@@ -143,13 +154,7 @@ final class FilesStore {
         results = []
         guard failed.count < entries.count else { return }
         // What came back belongs in the lists again.
-        guard phase == .ready else { scanAgain = true; return }
-        begin()
-        Task {
-            if apps != nil { await listApps() }
-            if map != nil { await measure() }
-            finish()
-        }
+        refresh()
     }
     func dismiss() { results = []; problem = nil }
 }
